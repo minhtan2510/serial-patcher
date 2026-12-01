@@ -43,15 +43,19 @@ rm -rf "$ROOT_DIR/build" "$ROOT_DIR/dist" "$ROOT_DIR/$OUTPUT_NAME.spec"
 
 # 4. Build single-file executable
 echo "[*] Compiling and packaging single-file executable binary..."
-"$PYINSTALLER_BIN" \
-    --name "$OUTPUT_NAME" \
-    --onefile \
-    --windowed \
-    --add-data "src/core/uart_kernel_patch.sh:core" \
-    --add-data "src/core/patch_driver.py:core" \
-    --clean \
-    --noconfirm \
-    src/gui/gui.py
+PYINSTALLER_ARGS=(
+    --name "$OUTPUT_NAME"
+    --onefile
+    --windowed
+    --add-data "src/core/uart_kernel_patch.sh:core"
+    --add-data "src/core/patch_driver.py:core"
+    --clean
+    --noconfirm
+)
+if [ -d "$ROOT_DIR/src/core/bundled_drivers" ]; then
+    PYINSTALLER_ARGS+=(--add-data "src/core/bundled_drivers:core/bundled_drivers")
+fi
+"$PYINSTALLER_BIN" "${PYINSTALLER_ARGS[@]}" src/gui/gui.py
 
 # 5. Verify output and clean temporary build artifacts
 TARGET_BINARY="$ROOT_DIR/dist/$OUTPUT_NAME"

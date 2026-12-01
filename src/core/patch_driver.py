@@ -171,25 +171,22 @@ def patch_cdc_acm(content: str) -> str:
         raise ValueError("Target include not found in cdc-acm.c")
     content = content.replace(target, target + "\n" + PARAM_HEADER, 1)
 
-    # 2. Patch acm_port_dtr_rts
-    dtr_target = "if (active)\n\t\tval = USB_CDC_CTRL_DTR | USB_CDC_CTRL_RTS;\n\telse\n\t\tval = 0;"
-    dtr_repl = """if (disable_dtr_rts) {
-\t\tval = 0;
-\t} else if (active) {
-\t\tval = USB_CDC_CTRL_DTR | USB_CDC_CTRL_RTS;
-\t} else {
-\t\tval = 0;
-\t}"""
-    if dtr_target in content:
-        content = content.replace(dtr_target, dtr_repl, 1)
-    else:
-        dtr_pattern = re.compile(
-            r'if\s*\(active\)\s*val\s*=\s*USB_CDC_CTRL_DTR\s*\|\s*USB_CDC_CTRL_RTS;\s*else\s*val\s*=\s*0;',
-            re.MULTILINE
-        )
-        content, n = dtr_pattern.subn(dtr_repl, content, count=1)
-        if n == 0:
-            raise ValueError("Failed to patch acm_port_dtr_rts in cdc-acm.c")
+    # 2. Patch acm_port_dtr_rts (supports both <=6.x active/USB_CDC_CTRL_* and 5.15 raise/ACM_CTRL_*)
+    dtr_pattern = re.compile(
+        r'if\s*\((?P<arg>active|raise)\)\s*val\s*=\s*(?P<flags>(?:USB_CDC_CTRL|ACM_CTRL)_DTR\s*\|\s*(?:USB_CDC_CTRL|ACM_CTRL)_RTS);\s*else\s*val\s*=\s*0;',
+        re.MULTILINE
+    )
+    content, n = dtr_pattern.subn(
+        lambda m: (
+            f"if (disable_dtr_rts) {{\n\t\tval = 0;\n\t}} "
+            f"else if ({m.group('arg')}) {{\n\t\tval = {m.group('flags')};\n\t}} "
+            f"else {{\n\t\tval = 0;\n\t}}"
+        ),
+        content,
+        count=1
+    )
+    if n == 0:
+        raise ValueError("Failed to patch acm_port_dtr_rts in cdc-acm.c")
 
     # 3. Patch acm_tty_tiocmset
     tiocmset_pattern = re.compile(

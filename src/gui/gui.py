@@ -21,6 +21,61 @@ import gc
 import json
 import socket
 import select
+
+
+def _handle_internal_cli() -> None:
+    """
+    @brief Handle internal CLI helper modes before importing PyQt6.
+    """
+    if len(sys.argv) < 2:
+        return
+
+    mode = sys.argv[1]
+    if mode == "--internal-fetch":
+        if len(sys.argv) < 4:
+            sys.stderr.write("Usage: --internal-fetch <url> <dest>\n")
+            sys.exit(2)
+        import urllib.request
+        url, dest = sys.argv[2], sys.argv[3]
+        try:
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "Linux-Serial-Patcher/1.6.0"}
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = resp.read()
+            with open(dest, "wb") as f:
+                f.write(data)
+            sys.exit(0)
+        except Exception as exc:
+            if os.path.exists(dest):
+                try:
+                    os.remove(dest)
+                except OSError:
+                    pass
+            sys.stderr.write(f"Download failed: {exc}\n")
+            sys.exit(1)
+
+    elif mode == "--internal-patch":
+        if len(sys.argv) < 4:
+            sys.stderr.write("Usage: --internal-patch <module> <src_file>\n")
+            sys.exit(2)
+        import runpy
+        if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+            patch_script = os.path.join(sys._MEIPASS, "core", "patch_driver.py")
+        else:
+            patch_script = os.path.abspath(
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "core", "patch_driver.py")
+            )
+        if not os.path.isfile(patch_script):
+            sys.stderr.write(f"Missing patch script: {patch_script}\n")
+            sys.exit(1)
+        sys.argv = [patch_script, sys.argv[2], sys.argv[3]]
+        runpy.run_path(patch_script, run_name="__main__")
+        sys.exit(0)
+
+
+_handle_internal_cli()
+
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QComboBox, QFrame, QPlainTextEdit, QMessageBox,
@@ -75,7 +130,7 @@ APP_ICON_DIR = os.path.expanduser("~/.local/share/icons")
 APP_ICON_FILE = os.path.join(APP_ICON_DIR, "linux-serial-patcher.png")
 
 APP_NAME = "Linux Serial Patcher"
-APP_VERSION = "v1.5.1"
+APP_VERSION = "v1.6.0"
 
 CONFIG_DIR = os.path.expanduser("~/.config/linux-serial-patcher")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
@@ -417,7 +472,10 @@ class CommandWorker(QThread):
         self.task_name = task_name
 
     def run(self):
-        cmd = ["pkexec", CORE_SCRIPT] + self.args
+        env_args = [f"LSP_BIN={os.path.abspath(sys.executable)}"]
+        if not getattr(sys, "frozen", False):
+            env_args.append(f"LSP_SCRIPT={os.path.abspath(__file__)}")
+        cmd = ["pkexec", "env"] + env_args + [CORE_SCRIPT] + self.args
         env = os.environ.copy()
         env["PATH"] = f"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:{env.get('PATH', '')}"
         try:

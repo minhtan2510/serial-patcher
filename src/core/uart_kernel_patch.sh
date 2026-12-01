@@ -251,14 +251,15 @@ check_deps()
         fi
     fi
 
-    # Curl
-    if ! command -v curl &>/dev/null; then
-        missing+=("curl")
-    fi
+    # Curl & Python3 are optional when invoked from the bundled Linux_Serial_Patcher helper
+    if [ -z "${LSP_BIN:-}" ] || [ ! -x "${LSP_BIN:-}" ]; then
+        if ! command -v curl &>/dev/null; then
+            missing+=("curl")
+        fi
 
-    # Python3
-    if ! command -v python3 &>/dev/null; then
-        missing+=("python3")
+        if ! command -v python3 &>/dev/null; then
+            missing+=("python3")
+        fi
     fi
 
     if [ ${#missing[@]} -gt 0 ]; then
@@ -287,11 +288,33 @@ check_deps()
 # Extract or download driver source
 # ==============================================================================
 
+run_lsp_helper()
+{
+    if [ -z "${LSP_BIN:-}" ] || [ ! -x "${LSP_BIN:-}" ]; then
+        return 127
+    fi
+
+    if [ -n "${LSP_SCRIPT:-}" ] && [ -r "${LSP_SCRIPT:-}" ]; then
+        "$LSP_BIN" "$LSP_SCRIPT" "$@"
+    else
+        "$LSP_BIN" "$@"
+    fi
+}
+
 download_file()
 {
     local url="$1"
     local dest="$2"
     local curl_bin=""
+
+    # Prefer embedded Python runtime from Linux_Serial_Patcher when available
+    if [ -n "${LSP_BIN:-}" ] && [ -x "${LSP_BIN:-}" ]; then
+        if run_lsp_helper --internal-fetch "$url" "$dest" 2>/dev/null; then
+            return 0
+        fi
+        rm -f "$dest"
+        return 1
+    fi
 
     if [ -x /usr/bin/curl ]; then
         curl_bin="/usr/bin/curl"
@@ -312,7 +335,7 @@ download_file()
         if python3 - "$url" "$dest" <<'PY'
 import sys, urllib.request
 url, dest = sys.argv[1], sys.argv[2]
-req = urllib.request.Request(url, headers={"User-Agent": "Linux-Serial-Patcher/1.5.1"})
+req = urllib.request.Request(url, headers={"User-Agent": "Linux-Serial-Patcher/1.6.0"})
 with urllib.request.urlopen(req, timeout=30) as resp:
     data = resp.read()
 with open(dest, "wb") as f:
@@ -361,7 +384,7 @@ prepare_source()
         fi
     fi
 
-    # Step B: If main .c file not extracted, download from git.kernel.org
+    # Step B: If main .c file not extracted, try downloading from git.kernel.org
     if [ ! -f "$WORK_DIR/build/${MOD_FILESTEM}.c" ]; then
         detail "Fetching ${MOD_FILESTEM}.c from git.kernel.org (v${KVER_BRANCH}) ..."
         local base_url="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/${MOD_SRCDIR}"
@@ -370,21 +393,66 @@ prepare_source()
         if ! download_file "$target_url" "$WORK_DIR/build/${MOD_FILESTEM}.c"; then
             target_url="${base_url}/${MOD_FILESTEM}.c?h=v${KVER_SHORT}"
             if ! download_file "$target_url" "$WORK_DIR/build/${MOD_FILESTEM}.c"; then
-                die "Failed to download ${MOD_FILESTEM}.c from git.kernel.org"
+                warn "Online download failed for ${MOD_FILESTEM}.c; checking offline bundled sources..."
             fi
         fi
 
-        for extra in "${MOD_EXTRA_FILES[@]}"; do
-            detail "Fetching $extra ..."
-            download_file "${base_url}/${extra}?h=v${KVER_BRANCH}" \
-                          "$WORK_DIR/build/${extra}" || \
-            download_file "${base_url}/${extra}?h=v${KVER_SHORT}" \
-                          "$WORK_DIR/build/${extra}" || true
-        done
+        if [ -f "$WORK_DIR/build/${MOD_FILESTEM}.c" ]; then
+            for extra in "${MOD_EXTRA_FILES[@]}"; do
+                detail "Fetching $extra ..."
+                download_file "${base_url}/${extra}?h=v${KVER_BRANCH}" \
+                              "$WORK_DIR/build/${extra}" || \
+                download_file "${base_url}/${extra}?h=v${KVER_SHORT}" \
+                              "$WORK_DIR/build/${extra}" || true
+            done
+        fi
+    fi
+
+    # Step C: Offline fallback from bundled_drivers/<branch>/
+    if [ ! -f "$WORK_DIR/build/${MOD_FILESTEM}.c" ]; then
+        local bundled_root="$SCRIPT_DIR/bundled_drivers"
+        local bundled_dir=""
+
+        if [ -d "$bundled_root/${KVER_BRANCH}" ] && [ -f "$bundled_root/${KVER_BRANCH}/${MOD_FILESTEM}.c" ]; then
+            bundled_dir="$bundled_root/${KVER_BRANCH}"
+            detail "Using offline bundled source for v${KVER_BRANCH}"
+        elif [ -d "$bundled_root" ]; then
+            local k_maj k_min best_dist=999999 cand_name b_maj b_min dist
+            k_maj=$(echo "$KVER_BRANCH" | cut -d. -f1)
+            k_min=$(echo "$KVER_BRANCH" | cut -d. -f2)
+            for cand in "$bundled_root"/*; do
+                [ -d "$cand" ] || continue
+                [ -f "$cand/${MOD_FILESTEM}.c" ] || continue
+                cand_name=$(basename "$cand")
+                b_maj=$(echo "$cand_name" | cut -d. -f1)
+                b_min=$(echo "$cand_name" | cut -d. -f2)
+                if [[ "$k_maj" =~ ^[0-9]+$ ]] && [[ "$k_min" =~ ^[0-9]+$ ]] && \
+                   [[ "$b_maj" =~ ^[0-9]+$ ]] && [[ "$b_min" =~ ^[0-9]+$ ]]; then
+                    dist=$(( (k_maj - b_maj) * 100 + (k_min - b_min) ))
+                    [ "$dist" -lt 0 ] && dist=$(( -dist ))
+                    if [ "$dist" -lt "$best_dist" ]; then
+                        best_dist="$dist"
+                        bundled_dir="$cand"
+                    fi
+                fi
+            done
+            if [ -n "$bundled_dir" ]; then
+                warn "No exact offline bundle for v${KVER_BRANCH}; using nearest bundled source v$(basename "$bundled_dir")"
+            fi
+        fi
+
+        if [ -n "$bundled_dir" ]; then
+            cp -f "$bundled_dir/${MOD_FILESTEM}.c" "$WORK_DIR/build/${MOD_FILESTEM}.c"
+            for extra in "${MOD_EXTRA_FILES[@]}"; do
+                if [ -f "$bundled_dir/${extra}" ]; then
+                    cp -f "$bundled_dir/${extra}" "$WORK_DIR/build/${extra}"
+                fi
+            done
+        fi
     fi
 
     if [ ! -f "$WORK_DIR/build/${MOD_FILESTEM}.c" ]; then
-        die "Source file ${MOD_FILESTEM}.c could not be prepared"
+        die "Source file ${MOD_FILESTEM}.c could not be prepared (online download & offline bundle both failed)"
     fi
 
     detail "Source ready for ${MOD_FILESTEM}.c"
@@ -399,14 +467,19 @@ patch_source()
     local src_file="$WORK_DIR/build/${MOD_FILESTEM}.c"
     local patch_script="$SCRIPT_DIR/patch_driver.py"
 
-    if [ ! -f "$patch_script" ]; then
-        die "Patch script $patch_script not found"
-    fi
-
     detail "Applying Deep Patch (parameter + open + tiocmset + dtr_rts + flow) ..."
 
-    if ! python3 "$patch_script" "$MODULE" "$src_file" >/dev/null 2>&1; then
-        die "Failed to apply deep patch to $src_file"
+    if [ -n "${LSP_BIN:-}" ] && [ -x "${LSP_BIN:-}" ]; then
+        if ! run_lsp_helper --internal-patch "$MODULE" "$src_file" >/dev/null 2>&1; then
+            die "Failed to apply deep patch to $src_file"
+        fi
+    else
+        if [ ! -f "$patch_script" ]; then
+            die "Patch script $patch_script not found"
+        fi
+        if ! python3 "$patch_script" "$MODULE" "$src_file" >/dev/null 2>&1; then
+            die "Failed to apply deep patch to $src_file"
+        fi
     fi
 
     detail "Deep patch applied successfully"
@@ -434,6 +507,9 @@ build_module()
     # Prepare compiler shims and resolve compiler binary
     local req_gcc
     req_gcc=$(grep -oP '^CC\s*=\s*\$\(CROSS_COMPILE\)\K(gcc-\d+)' "$kdir/Makefile" 2>/dev/null || echo "")
+    if [ -z "$req_gcc" ] && [ -f "$kdir/.config" ]; then
+        req_gcc=$(grep -oP '^CONFIG_CC_VERSION_TEXT=.*?\K(gcc-\d+)' "$kdir/.config" 2>/dev/null | head -1 || echo "")
+    fi
 
     local cc_bin=""
     if [ -n "$req_gcc" ] && command -v "$req_gcc" &>/dev/null; then
@@ -444,6 +520,23 @@ build_module()
         cc_bin=$(command -v gcc)
     elif command -v clang &>/dev/null; then
         cc_bin=$(command -v clang)
+    fi
+
+    # Warn if compiler major version differs from kernel compiler (still proceed with default gcc)
+    if [ -n "$req_gcc" ] && [ -n "$cc_bin" ]; then
+        local req_ver cc_ver
+        req_ver=$(echo "$req_gcc" | grep -oP '\d+$' || echo "")
+        cc_ver=$("$cc_bin" -dumpversion 2>/dev/null | cut -d. -f1 || echo "")
+        if [ -n "$req_ver" ] && [ -n "$cc_ver" ] && [ "$req_ver" != "$cc_ver" ]; then
+            warn "Compiler version mismatch: kernel built with ${req_gcc}, system using $(basename "$cc_bin") v${cc_ver} (continuing build)"
+        fi
+    fi
+
+    # Warn if CONFIG_DEBUG_INFO_BTF is enabled and pahole is missing
+    if [ -f "$kdir/.config" ] && grep -q '^CONFIG_DEBUG_INFO_BTF=y' "$kdir/.config" 2>/dev/null; then
+        if ! command -v pahole &>/dev/null; then
+            warn "Kernel has CONFIG_DEBUG_INFO_BTF=y but 'pahole' is not installed (continuing build)"
+        fi
     fi
 
     # Create temporary compiler shim directory if kernel Makefile hardcodes a missing gcc binary
