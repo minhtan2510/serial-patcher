@@ -287,6 +287,53 @@ check_deps()
 # Extract or download driver source
 # ==============================================================================
 
+download_file()
+{
+    local url="$1"
+    local dest="$2"
+    local curl_bin=""
+
+    if [ -x /usr/bin/curl ]; then
+        curl_bin="/usr/bin/curl"
+    elif command -v curl &>/dev/null; then
+        curl_bin="$(command -v curl)"
+    fi
+
+    # Prefer native curl; Snap curl has a private /tmp namespace and fails on -o /tmp/...
+    if [ -n "$curl_bin" ] && [[ "$curl_bin" != /snap/* ]]; then
+        if "$curl_bin" -sSf "$url" -o "$dest"; then
+            return 0
+        fi
+        rm -f "$dest"
+        return 1
+    fi
+
+    if command -v python3 &>/dev/null; then
+        if python3 - "$url" "$dest" <<'PY'
+import sys, urllib.request
+url, dest = sys.argv[1], sys.argv[2]
+req = urllib.request.Request(url, headers={"User-Agent": "Linux-Serial-Patcher/1.5.1"})
+with urllib.request.urlopen(req, timeout=30) as resp:
+    data = resp.read()
+with open(dest, "wb") as f:
+    f.write(data)
+PY
+        then
+            return 0
+        fi
+        rm -f "$dest"
+    fi
+
+    if [ -n "$curl_bin" ]; then
+        if "$curl_bin" -sSf "$url" > "$dest"; then
+            return 0
+        fi
+        rm -f "$dest"
+    fi
+
+    return 1
+}
+
 prepare_source()
 {
     WORK_DIR=$(mktemp -d /tmp/uart_dtr_patch.XXXXXX)
@@ -320,19 +367,19 @@ prepare_source()
         local base_url="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/${MOD_SRCDIR}"
         local target_url="${base_url}/${MOD_FILESTEM}.c?h=v${KVER_BRANCH}"
 
-        if ! curl -sSf "$target_url" -o "$WORK_DIR/build/${MOD_FILESTEM}.c"; then
+        if ! download_file "$target_url" "$WORK_DIR/build/${MOD_FILESTEM}.c"; then
             target_url="${base_url}/${MOD_FILESTEM}.c?h=v${KVER_SHORT}"
-            if ! curl -sSf "$target_url" -o "$WORK_DIR/build/${MOD_FILESTEM}.c"; then
+            if ! download_file "$target_url" "$WORK_DIR/build/${MOD_FILESTEM}.c"; then
                 die "Failed to download ${MOD_FILESTEM}.c from git.kernel.org"
             fi
         fi
 
         for extra in "${MOD_EXTRA_FILES[@]}"; do
             detail "Fetching $extra ..."
-            curl -sSf "${base_url}/${extra}?h=v${KVER_BRANCH}" \
-                 -o "$WORK_DIR/build/${extra}" || \
-            curl -sSf "${base_url}/${extra}?h=v${KVER_SHORT}" \
-                 -o "$WORK_DIR/build/${extra}" || true
+            download_file "${base_url}/${extra}?h=v${KVER_BRANCH}" \
+                          "$WORK_DIR/build/${extra}" || \
+            download_file "${base_url}/${extra}?h=v${KVER_SHORT}" \
+                          "$WORK_DIR/build/${extra}" || true
         done
     fi
 

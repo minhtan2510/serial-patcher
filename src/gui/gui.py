@@ -75,7 +75,7 @@ APP_ICON_DIR = os.path.expanduser("~/.local/share/icons")
 APP_ICON_FILE = os.path.join(APP_ICON_DIR, "linux-serial-patcher.png")
 
 APP_NAME = "Linux Serial Patcher"
-APP_VERSION = "v1.5.0"
+APP_VERSION = "v1.5.1"
 
 CONFIG_DIR = os.path.expanduser("~/.config/linux-serial-patcher")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
