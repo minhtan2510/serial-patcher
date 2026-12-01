@@ -1,0 +1,7 @@
+.git
+.codegraph
+build
+dist
+release
+Linux_Serial_Patcher
+*.spec

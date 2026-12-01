@@ -35,7 +35,8 @@ fi
 
 echo "[*] Compiling Linux_Serial_Patcher inside Ubuntu 22.04 container..."
 "$ENGINE" run --rm \
-    -u "$(id -u):$(id -g)" \
+    -u "${SUDO_UID:-$(id -u)}:${SUDO_GID:-$(id -g)}" \
+    -e HOME=/tmp \
     -v "$ROOT_DIR:/workspace" \
     -w /workspace \
     "$IMAGE_TAG" \
