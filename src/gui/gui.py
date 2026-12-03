@@ -2302,19 +2302,17 @@ class UARTShieldApp(QWidget):
 
     def _has_driver_backup(self, driver: str) -> bool:
         """
-        @brief Check if a local backup file exists for the given driver.
+        @brief Check if a patched override module exists in /lib/modules/<kver>/updates/.
         @param driver Driver module name (e.g. cp210x, cdc_acm).
-        @return True if local backup file exists, False otherwise.
+        @return True if override module exists in updates/, False otherwise.
         """
-        backup_dir = "/var/backups/uart_dtr_patch"
-        if not os.path.isdir(backup_dir):
+        updates_dir = f"/lib/modules/{os.uname().release}/updates/linux-serial-patcher"
+        if not os.path.isdir(updates_dir):
             return False
-        if os.path.isfile(os.path.join(backup_dir, f"{driver}.path")):
-            return True
         norm_driver = driver.replace("-", "_")
         try:
-            for fname in os.listdir(backup_dir):
-                if fname.replace("-", "_").startswith(norm_driver) and fname.endswith(".orig"):
+            for fname in os.listdir(updates_dir):
+                if fname.replace("-", "_").startswith(f"{norm_driver}.ko"):
                     return True
         except (PermissionError, FileNotFoundError):
             return False
@@ -2322,30 +2320,19 @@ class UARTShieldApp(QWidget):
 
     def restore_driver(self):
         """
-        @brief Trigger driver restore to stock Ubuntu version.
+        @brief Trigger driver restore to stock system driver by removing updates/ override.
         """
         driver = self._get_current_driver()
         port = self._get_current_port()
 
-        if not self._has_driver_backup(driver):
-            confirm = QMessageBox.question(
-                self,
-                "Backup Not Found - Recover from APT?",
-                f"Backup file not found for driver '{driver}' ({port}).\n\n"
-                "The local backup directory (/var/backups/uart_dtr_patch) does not exist or has been removed.\n\n"
-                "Would you like to download and restore the official stock driver from Ubuntu APT repositories?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes
-            )
-        else:
-            confirm = QMessageBox.question(
-                self,
-                "Restore Original Driver",
-                f"Restore original system default driver for '{driver}' ({port})?\n\n"
-                "Warning: This will remove reset protection and restore standard Ubuntu DTR/RTS behavior.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No
-            )
+        confirm = QMessageBox.question(
+            self,
+            "Restore Original Driver",
+            f"Restore original system default driver for '{driver}' ({port})?\n\n"
+            "This will remove the patched override from updates/ and restore standard Ubuntu DTR/RTS behavior.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
 
         if confirm != QMessageBox.StandardButton.Yes:
             return

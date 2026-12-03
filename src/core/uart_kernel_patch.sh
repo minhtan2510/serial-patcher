@@ -39,7 +39,7 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SCRIPT_NAME=$(basename "$0")
-BACKUP_DIR="/var/backups/uart_dtr_patch"
+UPDATES_SUBDIR="updates/linux-serial-patcher"
 
 # Kernel version info
 KVER=$(uname -r)
@@ -636,8 +636,13 @@ rebind_devices()
 }
 
 # ==============================================================================
-# Backup original, install patched module, reload
+# Install patched module into /lib/modules/<kver>/updates/ and reload
 # ==============================================================================
+
+get_updates_dir()
+{
+    echo "/lib/modules/${KVER}/${UPDATES_SUBDIR}"
+}
 
 install_module()
 {
@@ -650,19 +655,17 @@ install_module()
         die "Module $MODULE is built-in or not found."
     fi
 
-    detail "Original location: $orig_path"
+    detail "Stock module path: $orig_path"
 
-    # Backup original module
-    mkdir -p "$BACKUP_DIR"
-    local backup_file="$BACKUP_DIR/$(basename "$orig_path").orig"
-
-    if [ ! -f "$backup_file" ]; then
-        cp "$orig_path" "$backup_file"
-        echo "$KVER" > "$BACKUP_DIR/${MODULE}.kver"
-        echo "$orig_path" > "$BACKUP_DIR/${MODULE}.path"
-        detail "Backed up original module: $backup_file"
-    else
-        warn "Backup already exists, preserving previous original backup"
+    local updates_dir
+    updates_dir=$(get_updates_dir)
+    local dest_path="${updates_dir}/${MOD_FILESTEM}.ko"
+    if [[ "$orig_path" == *.zst ]] && command -v zstd &>/dev/null; then
+        dest_path="${updates_dir}/${MOD_FILESTEM}.ko.zst"
+    elif [[ "$orig_path" == *.xz ]] && command -v xz &>/dev/null; then
+        dest_path="${updates_dir}/${MOD_FILESTEM}.ko.xz"
+    elif [[ "$orig_path" == *.gz ]] && command -v gzip &>/dev/null; then
+        dest_path="${updates_dir}/${MOD_FILESTEM}.ko.gz"
     fi
 
     # Confirm before reloading
@@ -676,7 +679,8 @@ install_module()
             info "Patched module saved to: $ko_file"
             info "Manual install:"
             info "  sudo rmmod $MODULE"
-            info "  sudo cp $ko_file $orig_path"
+            info "  sudo mkdir -p $updates_dir"
+            info "  sudo cp $ko_file ${updates_dir}/${MOD_FILESTEM}.ko"
             info "  sudo depmod -a"
             info "  sudo modprobe $MODULE"
             echo ""
@@ -687,21 +691,24 @@ install_module()
     # Unload module safely from RAM
     unload_module_safely "$MODULE"
 
-    # Install patched module to disk
-    if [[ "$orig_path" == *.zst ]]; then
+    # Install patched module into updates/ (never modifies stock kernel/ file)
+    mkdir -p "$updates_dir"
+    rm -f "${updates_dir}/${MOD_FILESTEM}.ko"* "${updates_dir}/${MODULE}.ko"* 2>/dev/null || true
+
+    if [[ "$dest_path" == *.zst ]]; then
         zstd -f -q "$ko_file" -o "${ko_file}.zst"
-        cp "${ko_file}.zst" "$orig_path"
-    elif [[ "$orig_path" == *.xz ]]; then
+        cp "${ko_file}.zst" "$dest_path"
+    elif [[ "$dest_path" == *.xz ]]; then
         xz -f -k -q "$ko_file"
-        cp "${ko_file}.xz" "$orig_path"
-    elif [[ "$orig_path" == *.gz ]]; then
+        cp "${ko_file}.xz" "$dest_path"
+    elif [[ "$dest_path" == *.gz ]]; then
         gzip -f -k -q "$ko_file"
-        cp "${ko_file}.gz" "$orig_path"
+        cp "${ko_file}.gz" "$dest_path"
     else
-        cp "$ko_file" "$orig_path"
+        cp "$ko_file" "$dest_path"
     fi
 
-    detail "Installed patched module to $orig_path"
+    detail "Installed patched module to $dest_path"
 
     # Rebuild module dependency database
     depmod -a "$KVER"
@@ -711,11 +718,12 @@ install_module()
     if modprobe "$MODULE"; then
         detail "Loaded patched module into kernel memory!"
     else
-        err "Failed to load module. Restoring backup..."
-        cp "$backup_file" "$orig_path"
+        err "Failed to load module. Removing override and restoring stock driver..."
+        rm -f "${updates_dir}/${MOD_FILESTEM}.ko"* "${updates_dir}/${MODULE}.ko"* 2>/dev/null || true
+        rmdir "$updates_dir" 2>/dev/null || true
         depmod -a "$KVER"
         modprobe "$MODULE" 2>/dev/null || true
-        die "Module load failed. Original restored."
+        die "Module load failed. Stock driver restored."
     fi
 
     # Verify that the new module is genuinely active in kernel RAM
@@ -767,138 +775,34 @@ cmd_patch()
 }
 
 # ==============================================================================
-# Recover Stock Module (Self-Healing Fallback when backup file is missing)
-# ==============================================================================
-
-recover_stock_module()
-{
-    local target_backup="$1"
-    local target_orig="$2"
-
-    warn "Backup file not found at: $target_backup"
-
-    if ! $AUTO_CONFIRM; then
-        echo ""
-        warn "Local backup file does not exist in $BACKUP_DIR."
-        read -rp "  Do you want to download and restore official stock driver from Ubuntu APT? [y/N] " reply
-        if [[ ! "${reply:-}" =~ ^[Yy]$ ]]; then
-            echo ""
-            info "Restore operation cancelled."
-            exit 0
-        fi
-        echo ""
-    fi
-
-    detail "Attempting self-healing recovery: fetching official stock driver from package repository..."
-
-    # Method 1: Query dpkg for the package owning the driver
-    local pkg=""
-    if command -v dpkg >/dev/null 2>&1; then
-        pkg=$(dpkg -S "$target_orig" 2>/dev/null | cut -d: -f1 | head -n 1 || true)
-        if [ -z "$pkg" ]; then
-            local mod_base
-            mod_base=$(basename "$target_orig")
-            pkg=$(dpkg -S "*/${mod_base}" 2>/dev/null | grep "$KVER" | cut -d: -f1 | head -n 1 || true)
-        fi
-    fi
-
-    if [ -n "$pkg" ]; then
-        detail "Identified parent kernel package: $pkg"
-        local recover_dir
-        recover_dir=$(mktemp -d /tmp/uart_stock_recover.XXXXXX)
-
-        detail "Downloading official deb package via apt-get ..."
-        if (cd "$recover_dir" && apt-get download "$pkg" >/dev/null 2>&1); then
-            local deb_file
-            deb_file=$(find "$recover_dir" -name "*.deb" | head -n 1)
-            if [ -n "$deb_file" ] && [ -f "$deb_file" ]; then
-                detail "Extracting official stock driver from $(basename "$deb_file") ..."
-                mkdir -p "$recover_dir/extracted"
-                dpkg-deb -x "$deb_file" "$recover_dir/extracted"
-
-                local extracted_ko
-                extracted_ko=$(find "$recover_dir/extracted" -name "$(basename "$target_orig")" | head -n 1)
-                if [ -n "$extracted_ko" ] && [ -f "$extracted_ko" ]; then
-                    mkdir -p "$BACKUP_DIR"
-                    cp "$extracted_ko" "$target_backup"
-                    echo "$KVER" > "$BACKUP_DIR/${MODULE}.kver"
-                    echo "$target_orig" > "$BACKUP_DIR/${MODULE}.path"
-                    detail "Successfully recovered official stock driver into backup cache!"
-                fi
-            fi
-        fi
-        rm -rf "$recover_dir"
-    fi
-
-    # Method 2: Fallback to compiling clean unpatched source (if offline or apt failed)
-    if [ ! -f "$target_backup" ]; then
-        detail "APT download unavailable. Attempting to build clean unpatched module from source..."
-        prepare_source
-        if build_module; then
-            local clean_ko="$WORK_DIR/build/${MOD_FILESTEM}.ko"
-            if [ -f "$clean_ko" ]; then
-                mkdir -p "$BACKUP_DIR"
-                if [[ "$target_orig" == *.zst ]]; then
-                    zstd -f -q "$clean_ko" -o "${clean_ko}.zst"
-                    cp "${clean_ko}.zst" "$target_backup"
-                elif [[ "$target_orig" == *.xz ]]; then
-                    xz -f -k -q "$clean_ko"
-                    cp "${clean_ko}.xz" "$target_backup"
-                elif [[ "$target_orig" == *.gz ]]; then
-                    gzip -f -k -q "$clean_ko"
-                    cp "${clean_ko}.gz" "$target_backup"
-                else
-                    cp "$clean_ko" "$target_backup"
-                fi
-                echo "$KVER" > "$BACKUP_DIR/${MODULE}.kver"
-                echo "$target_orig" > "$BACKUP_DIR/${MODULE}.path"
-                detail "Successfully built clean unpatched driver!"
-            fi
-        fi
-    fi
-
-    if [ ! -f "$target_backup" ]; then
-        die "No backup found at: $target_backup" \
-            "\n         Automatic recovery of stock driver failed." \
-            "\n         To manually restore stock driver, run: sudo apt install --reinstall linux-modules-extra-$(uname -r)"
-    fi
-}
-
-# ==============================================================================
-# Restore original module
+# Restore original module (remove override from updates/)
 # ==============================================================================
 
 cmd_restore()
 {
-    local orig_path=""
-    if [ -f "$BACKUP_DIR/${MODULE}.path" ]; then
-        orig_path=$(cat "$BACKUP_DIR/${MODULE}.path")
-    else
-        orig_path=$(modinfo -F filename "$MODULE" 2>/dev/null || echo "")
-        if [ -z "$orig_path" ]; then
-            orig_path=$(find "/lib/modules/${KVER}" \( -name "${MODULE}.ko*" -o -name "${MOD_FILESTEM}.ko*" \) 2>/dev/null | head -n 1 || echo "")
-        fi
+    local updates_dir
+    updates_dir=$(get_updates_dir)
+
+    local override_files=()
+    if [ -d "$updates_dir" ]; then
+        for f in "$updates_dir/${MOD_FILESTEM}.ko"* "$updates_dir/${MODULE}.ko"*; do
+            [ -f "$f" ] && override_files+=("$f")
+        done
     fi
 
-    if [ -z "$orig_path" ]; then
-        die "Cannot find module path for $MODULE"
+    if [ ${#override_files[@]} -eq 0 ] && [ ! -f "/sys/module/${MODULE}/parameters/disable_dtr_rts" ]; then
+        warn "No override module found for '${MODULE}' in ${updates_dir}."
+        echo -e "  ${GREEN}${BOLD}[DONE] System default driver is already active.${NC}"
+        return 0
     fi
 
-    local backup_file="$BACKUP_DIR/$(basename "$orig_path").orig"
+    unload_module_safely "$MODULE"
+    echo -e "  [1/3] Unloading patched driver from RAM... ${GREEN}[OK]${NC}"
 
-    if [ ! -f "$backup_file" ]; then
-        recover_stock_module "$backup_file" "$orig_path"
-        echo -e "  [1/3] Recovering stock driver from Ubuntu APT... ${GREEN}[OK]${NC}"
-        unload_module_safely "$MODULE"
-        echo -e "  [2/3] Restoring original stock driver file... ${GREEN}[OK]${NC}"
-    else
-        unload_module_safely "$MODULE"
-        echo -e "  [1/3] Unloading patched driver from RAM... ${GREEN}[OK]${NC}"
-        echo -e "  [2/3] Restoring original stock driver file... ${GREEN}[OK]${NC}"
-    fi
-
-    cp "$backup_file" "$orig_path"
+    rm -f "${updates_dir}/${MOD_FILESTEM}.ko"* "${updates_dir}/${MODULE}.ko"* 2>/dev/null || true
+    rmdir "$updates_dir" 2>/dev/null || true
     depmod -a "$KVER"
+    echo -e "  [2/3] Removing override from updates/ & updating depmod... ${GREEN}[OK]${NC}"
 
     if modprobe "$MODULE"; then
         echo -e "  [3/3] Reloading factory kernel module... ${GREEN}[OK]${NC}"
@@ -911,12 +815,8 @@ cmd_restore()
         warn "disable_dtr_rts parameter still present in sysfs."
     fi
 
-    # Clean up backup files
-    rm -f "$backup_file" "$BACKUP_DIR/${MODULE}.kver" "$BACKUP_DIR/${MODULE}.path" 2>/dev/null || true
-    rmdir "$BACKUP_DIR" 2>/dev/null || true
-
-    # Clean up udev rule if no other patched drivers exist
-    if [ ! -d "$BACKUP_DIR" ] || [ -z "$(ls -A "$BACKUP_DIR" 2>/dev/null)" ]; then
+    # Clean up udev rule if no other patched drivers exist in updates/
+    if [ ! -d "$updates_dir" ] || [ -z "$(ls -A "$updates_dir" 2>/dev/null)" ]; then
         rm -f /etc/udev/rules.d/99-linux-serial-patcher.rules /etc/udev/rules.d/99-kernel-uart-patcher.rules 2>/dev/null || true
         udevadm control --reload-rules 2>/dev/null || true
     fi
@@ -992,8 +892,8 @@ cmd_status()
                 else
                     param_info=" ${YELLOW}(DEEP PATCHED: disable_dtr_rts = OFF)${NC}"
                 fi
-            elif [ -f "$BACKUP_DIR/${mod}.kver" ]; then
-                param_info=" ${YELLOW}(backup exists)${NC}"
+            elif ls "$(get_updates_dir)/${mod//_/-}.ko"* "$(get_updates_dir)/${mod}.ko"* >/dev/null 2>&1; then
+                param_info=" ${YELLOW}(override in updates/)${NC}"
             fi
         fi
 
