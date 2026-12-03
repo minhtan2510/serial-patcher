@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# build.sh — Standalone Single Executable Packager for Linux Serial Patcher
+# build.sh — Standalone Single Executable Packager for Serial Patcher
 #
 # Generates a standalone single-file ELF executable binary via PyInstaller
 # identical to the packaging format of 'Gremsy Firmware Debug Tools'.
@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT_DIR"
 
-OUTPUT_NAME="Linux_Serial_Patcher"
+OUTPUT_NAME="Serial_Patcher"
 
 echo "======================================================================"
 echo " Packaging: $OUTPUT_NAME (Standalone ELF Binary)"
@@ -47,6 +47,7 @@ PYINSTALLER_ARGS=(
     --name "$OUTPUT_NAME"
     --onefile
     --windowed
+    --paths "src/gui"
     --add-data "src/core/uart_kernel_patch.sh:core"
     --add-data "src/core/patch_driver.py:core"
     --clean
@@ -55,7 +56,7 @@ PYINSTALLER_ARGS=(
 if [ -d "$ROOT_DIR/src/core/bundled_drivers" ]; then
     PYINSTALLER_ARGS+=(--add-data "src/core/bundled_drivers:core/bundled_drivers")
 fi
-"$PYINSTALLER_BIN" "${PYINSTALLER_ARGS[@]}" src/gui/gui.py
+"$PYINSTALLER_BIN" "${PYINSTALLER_ARGS[@]}" src/gui/main.py
 
 # 5. Verify output and clean temporary build artifacts
 TARGET_BINARY="$ROOT_DIR/dist/$OUTPUT_NAME"

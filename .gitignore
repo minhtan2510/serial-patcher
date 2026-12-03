@@ -29,6 +29,11 @@ release/
 /Kernel_UART_Patcher
 /Linux Serial Patcher
 /Linux_Serial_Patcher
+/Serial_Patcher
+
+# Test & crash artifacts
+.coverage
+core.*
 
 # IDE configurations
 .vscode/

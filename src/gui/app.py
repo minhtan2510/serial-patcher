@@ -1,0 +1,1060 @@
+"""
+Main application window and state machine for Serial Patcher v2.0.
+"""
+
+import html
+import os
+
+from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QTimer, Qt
+from PyQt6.QtGui import (
+    QIcon,
+    QKeySequence,
+    QShortcut,
+    QTextBlockFormat,
+    QTextCursor,
+    QTextOption,
+)
+from PyQt6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFrame,
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QPushButton,
+    QSystemTrayIcon,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from constants import (
+    APP_NAME,
+    APP_VERSION,
+    AUTOSTART_FILE,
+    load_user_config,
+    trim_memory,
+)
+from scanner import (
+    check_port_lock,
+    has_patched_module,
+    list_serial_ports,
+    get_port_metadata,
+    read_driver_shield_state,
+)
+from styles import (
+    COLOR_BLUE_BTN,
+    DRIVER_PILL_STYLE,
+    MAIN_WINDOW_STYLESHEET,
+    status_badge_style,
+)
+from tray import make_tray_icon, write_autostart_entry
+from widgets import (
+    AnimatedToggle,
+    ConfirmDialog,
+    CustomTitleBar,
+    PortComboBox,
+    PreferencesDialog,
+    format_log_line,
+    split_step_status,
+)
+from workers import BatchCommandWorker, CommandWorker, ResetWorker, UdevHotplugMonitor
+
+
+class UARTShieldApp(QWidget):
+    """
+    @brief Ultra-compact modern minimalist control widget for serial DTR/RTS reset shield.
+    """
+    WINDOW_WIDTH = 580
+    WINDOW_HEIGHT = 488
+
+    SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+    def __init__(self, start_minimized: bool = False):
+        super().__init__()
+        self.start_minimized = start_minimized
+        self.devices: list[dict] = []
+        self._last_raw_ports: list[str] | None = None
+        self.is_operating = False
+        self.is_port_locked = False
+        self.current_protected = False
+        self.current_param_exists = False
+        self.active_task_label = ""
+        self.spinner_idx = 0
+        self.worker = None
+        self._force_quit = False
+        self._tray_last_state = ""
+        self.tray = None
+        self._tray_icons: dict[str, QIcon] = {}
+        self.config = load_user_config()
+        self._last_tray_click_time = 0.0
+
+        self._setup_window()
+        self._build_ui()
+        self._setup_shortcuts()
+
+        # Timers
+        self.spinner_timer = QTimer(self)
+        self.spinner_timer.timeout.connect(self._step_spinner)
+
+        self.refresh_timer = QTimer(self)
+        self.refresh_timer.timeout.connect(self.refresh_devices)
+        self.refresh_timer.start(8000)
+
+        self.hotplug_debounce_timer = QTimer(self)
+        self.hotplug_debounce_timer.setSingleShot(True)
+        self.hotplug_debounce_timer.timeout.connect(self._on_hotplug_debounced)
+
+        self._footer_clear_timer = QTimer(self)
+        self._footer_clear_timer.setSingleShot(True)
+        self._footer_clear_timer.timeout.connect(self._clear_footer)
+
+        # Zero-latency kernel Netlink uevent monitor
+        self.hotplug_monitor = UdevHotplugMonitor(self)
+        self.hotplug_monitor.device_changed.connect(self._on_hotplug_event)
+        self.hotplug_monitor.start()
+
+        # Initial device scan first, then initialize tray with accurate state
+        self.refresh_devices()
+        self._setup_tray()
+
+        if self.start_minimized:
+            self.hide()
+            self.refresh_timer.setInterval(12000)
+            trim_memory()
+
+    def _setup_window(self):
+        """
+        @brief Configure frameless window, fixed geometry, and unified Light Mode styling.
+        """
+        self.setObjectName("main_window")
+        self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")
+        self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setFixedSize(self.WINDOW_WIDTH, self.WINDOW_HEIGHT)
+        self._center_on_screen()
+        self.setStyleSheet(MAIN_WINDOW_STYLESHEET)
+
+    def _center_on_screen(self):
+        """
+        @brief Center the main window on the primary display.
+        """
+        screen = QApplication.primaryScreen()
+        if screen:
+            geo = screen.availableGeometry()
+            x = geo.x() + (geo.width() - self.WINDOW_WIDTH) // 2
+            y = geo.y() + (geo.height() - self.WINDOW_HEIGHT) // 2
+            self.move(x, y)
+
+    def _setup_shortcuts(self):
+        """
+        @brief Register global keyboard shortcuts (Space, F5, Ctrl+T, Ctrl+,).
+        """
+        QShortcut(QKeySequence(Qt.Key.Key_Space), self).activated.connect(self._on_space_pressed)
+        QShortcut(QKeySequence("F5"), self).activated.connect(self.refresh_devices)
+        QShortcut(QKeySequence("Ctrl+T"), self).activated.connect(self.trigger_reset)
+        QShortcut(QKeySequence("Ctrl+,"), self).activated.connect(self.open_preferences)
+
+    def _build_ui(self):
+        """
+        @brief Construct unified 2-card layout (Custom Title Bar + Control Card + Log Card + Footer).
+        """
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
+
+        self.window_frame = QFrame(self)
+        self.window_frame.setObjectName("window_frame")
+        outer_layout.addWidget(self.window_frame)
+
+        frame_layout = QVBoxLayout(self.window_frame)
+        frame_layout.setContentsMargins(1, 1, 1, 1)
+        frame_layout.setSpacing(0)
+
+        self.title_bar = CustomTitleBar(f"{APP_NAME} {APP_VERSION}", self)
+        frame_layout.addWidget(self.title_bar)
+
+        body = QWidget(self.window_frame)
+        body.setObjectName("window_body")
+        root_layout = QVBoxLayout(body)
+        root_layout.setContentsMargins(12, 10, 12, 10)
+        root_layout.setSpacing(10)
+        frame_layout.addWidget(body)
+
+        # ----------------------------------------------------------------------
+        # Block 1: Unified Control Card
+        # ----------------------------------------------------------------------
+        self.card = QFrame()
+        self.card.setObjectName("control_card")
+        self.card.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.card.customContextMenuRequested.connect(self._show_card_context_menu)
+        card_layout = QVBoxLayout(self.card)
+        card_layout.setContentsMargins(12, 11, 12, 11)
+        card_layout.setSpacing(10)
+
+        # 1a. Port Selector Dropdown & Scan Button
+        port_row = QHBoxLayout()
+        port_row.setSpacing(8)
+
+        self.combo_ports = PortComboBox()
+        self.combo_ports.currentIndexChanged.connect(self._on_device_selected)
+        self.combo_ports.doubleClicked.connect(self._copy_port_to_clipboard)
+        port_row.addWidget(self.combo_ports, stretch=1)
+
+        self.btn_scan = QPushButton("↻ Scan")
+        self.btn_scan.setObjectName("btn_scan")
+        self.btn_scan.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_scan.clicked.connect(self.refresh_devices)
+        port_row.addWidget(self.btn_scan)
+        card_layout.addLayout(port_row)
+
+        # 1b. Port In-Use Warning Banner (inside card, hidden by default)
+        self.port_warning = QFrame()
+        self.port_warning.setObjectName("port_warning")
+        self.port_warning.setStyleSheet(
+            "background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 8px;"
+        )
+        pw_layout = QHBoxLayout(self.port_warning)
+        pw_layout.setContentsMargins(10, 5, 10, 5)
+        self.lbl_port_warning = QLabel("⚠ Port in use")
+        self.lbl_port_warning.setStyleSheet(
+            "color: #b45309; font-size: 11px; font-weight: 600; background: transparent; border: none;"
+        )
+        pw_layout.addWidget(self.lbl_port_warning)
+        self._warning_opacity = QGraphicsOpacityEffect(self.port_warning)
+        self.port_warning.setGraphicsEffect(self._warning_opacity)
+        self._warning_anim = QPropertyAnimation(self._warning_opacity, b"opacity", self)
+        self._warning_anim.setDuration(150)
+        self._warning_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.port_warning.hide()
+        card_layout.addWidget(self.port_warning)
+
+        # 1c. Status Row: Soft-Tinted Status Box + Separate Driver Pill + Switch
+        status_row = QHBoxLayout()
+        status_row.setSpacing(8)
+
+        self.lbl_pill = QLabel("CHECKING")
+        self.lbl_pill.setObjectName("lbl_pill")
+        self.lbl_pill.setStyleSheet(status_badge_style("checking"))
+        status_row.addWidget(self.lbl_pill, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+        self.lbl_driver_pill = QLabel("")
+        self.lbl_driver_pill.setObjectName("lbl_driver_pill")
+        self.lbl_driver_pill.setStyleSheet(DRIVER_PILL_STYLE)
+        self.lbl_driver_pill.hide()
+        status_row.addWidget(self.lbl_driver_pill, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+        status_row.addStretch()
+
+        self.switch = AnimatedToggle()
+        self.switch.toggled.connect(self._on_switch_toggled)
+        status_row.addWidget(self.switch, alignment=Qt.AlignmentFlag.AlignVCenter)
+        card_layout.addLayout(status_row)
+
+        # 1d. Action Row: Patch Driver (70%) + Restore (30%)
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+
+        self.btn_patch = QPushButton("Patch Driver")
+        self.btn_patch.setObjectName("btn_patch")
+        self.btn_patch.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_patch.clicked.connect(lambda: self.patch_driver(force=False))
+        actions.addWidget(self.btn_patch, stretch=7)
+
+        self.btn_restore = QPushButton("Restore")
+        self.btn_restore.setObjectName("btn_restore")
+        self.btn_restore.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_restore.clicked.connect(self.restore_driver)
+        actions.addWidget(self.btn_restore, stretch=3)
+        card_layout.addLayout(actions)
+
+        root_layout.addWidget(self.card)
+
+        # ----------------------------------------------------------------------
+        # Block 2: Unified Activity Log Panel
+        # ----------------------------------------------------------------------
+        self.log_card = QFrame()
+        self.log_card.setObjectName("log_card")
+        log_layout = QVBoxLayout(self.log_card)
+        log_layout.setContentsMargins(0, 0, 0, 0)
+        log_layout.setSpacing(0)
+
+        log_header = QFrame()
+        log_header.setObjectName("log_header")
+        log_hdr_layout = QHBoxLayout(log_header)
+        log_hdr_layout.setContentsMargins(12, 6, 10, 6)
+        log_hdr_layout.setSpacing(6)
+
+        lbl_log_title = QLabel("ACTIVITY LOG")
+        lbl_log_title.setObjectName("lbl_log_title")
+        log_hdr_layout.addWidget(lbl_log_title)
+        log_hdr_layout.addStretch()
+
+        self.btn_copy_log = QPushButton("Copy")
+        self.btn_copy_log.setObjectName("btn_log_action")
+        self.btn_copy_log.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_copy_log.clicked.connect(self._copy_log_to_clipboard)
+        log_hdr_layout.addWidget(self.btn_copy_log)
+
+        self.txt_log = QTextEdit()
+        self.txt_log.setObjectName("txt_log")
+        self.txt_log.setReadOnly(True)
+        self.txt_log.document().setMaximumBlockCount(1000)
+
+        self.btn_clear = QPushButton("Clear")
+        self.btn_clear.setObjectName("btn_log_action")
+        self.btn_clear.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_clear.clicked.connect(self.txt_log.clear)
+        log_hdr_layout.addWidget(self.btn_clear)
+
+        log_layout.addWidget(log_header)
+        log_layout.addWidget(self.txt_log)
+
+        root_layout.addWidget(self.log_card, stretch=1)
+
+        # ----------------------------------------------------------------------
+        # Footer Row (Transient status/spinner on left, v1 muted buttons on right)
+        # ----------------------------------------------------------------------
+        ftr = QHBoxLayout()
+        ftr.setContentsMargins(2, 0, 2, 0)
+        self.lbl_footer = QLabel("")
+        self.lbl_footer.setObjectName("lbl_footer")
+        self.lbl_footer.setStyleSheet("color: #334155; font-size: 11px;")
+        ftr.addWidget(self.lbl_footer)
+        ftr.addStretch()
+
+        self.btn_reset = QPushButton("Reset Device")
+        self.btn_reset.setObjectName("btn_reset")
+        self.btn_reset.setToolTip("Pulse DTR/RTS lines to trigger hardware reset on target MCU (Ctrl+T)")
+        self.btn_reset.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_reset.clicked.connect(self.trigger_reset)
+        ftr.addWidget(self.btn_reset)
+
+        ftr.addSpacing(6)
+
+        self.btn_settings = QPushButton("⚙ Settings")
+        self.btn_settings.setObjectName("btn_settings")
+        self.btn_settings.setToolTip("Hardware Pin Mapping (DTR/RTS) and Preferences (Ctrl+,)")
+        self.btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_settings.clicked.connect(self.open_preferences)
+        ftr.addWidget(self.btn_settings)
+
+        root_layout.addLayout(ftr)
+
+    def _set_warning_visible(self, visible: bool):
+        """
+        @brief Smoothly show or hide the port-in-use warning banner.
+        @param visible Desired visibility.
+        """
+        if visible:
+            if not self.port_warning.isVisible():
+                self._warning_opacity.setOpacity(0.0)
+                self.port_warning.show()
+                self._warning_anim.stop()
+                self._warning_anim.setStartValue(0.0)
+                self._warning_anim.setEndValue(1.0)
+                self._warning_anim.start()
+        else:
+            self.port_warning.hide()
+
+    def _copy_port_to_clipboard(self):
+        """
+        @brief Copy currently selected port name to system clipboard.
+        """
+        port = self._get_current_port()
+        if port:
+            clipboard = QApplication.clipboard()
+            if clipboard:
+                clipboard.setText(port)
+            self._flash_footer(f"Copied {port} to clipboard")
+
+    def _copy_log_to_clipboard(self):
+        """
+        @brief Copy entire activity log text to system clipboard.
+        """
+        text = self.txt_log.toPlainText().strip()
+        if not text:
+            self._flash_footer("Activity log is empty")
+            return
+        clipboard = QApplication.clipboard()
+        if clipboard:
+            clipboard.setText(text)
+        self._flash_footer("✓ Log copied to clipboard")
+
+    def _clear_footer(self):
+        """
+        @brief Clear transient footer message when idle.
+        """
+        if not self.is_operating:
+            self.lbl_footer.setText("")
+
+    def _flash_footer(self, message: str, delay_ms: int = 2500):
+        """
+        @brief Temporarily display toast message in the footer bar.
+        @param message Text to display.
+        @param delay_ms Duration in milliseconds.
+        """
+        self.lbl_footer.setText(message)
+        self.lbl_footer.setStyleSheet("color: #059669; font-size: 11px; font-weight: 600;")
+        self._footer_clear_timer.start(delay_ms)
+
+    def _on_space_pressed(self):
+        """
+        @brief Handle Space key press to toggle switch.
+        """
+        if not self.is_operating and self.switch._enabled:
+            new_state = not self.switch.isChecked()
+            self.switch.setChecked(new_state, animated=True)
+            self._on_switch_toggled(new_state)
+
+    def log(self, message: str):
+        """
+        @brief Append message to activity log with semantic color coding.
+        @param message Raw text string.
+        """
+        lines = message.splitlines()
+        if not lines:
+            self.txt_log.append('<div style="height: 4px;"></div>')
+            return
+
+        doc = self.txt_log.document()
+        tab_x = max(
+            200,
+            self.txt_log.viewport().width() - int(doc.documentMargin() * 2) - 10,
+        )
+        cursor = self.txt_log.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+
+        for line in lines:
+            if not doc.isEmpty():
+                cursor.insertBlock(QTextBlockFormat())
+            step = split_step_status(line)
+            if step is not None:
+                left_html, badge, badge_color = step
+                bf = QTextBlockFormat()
+                bf.setTabPositions([QTextOption.Tab(tab_x, QTextOption.TabType.RightTab)])
+                cursor.insertHtml(left_html)
+                cursor.insertText("\t")
+                cursor.insertHtml(
+                    f'<span style="color: {badge_color}; font-weight: bold;">{badge}</span>'
+                )
+                cursor.setBlockFormat(bf)
+            else:
+                cursor.insertHtml(format_log_line(line))
+                cursor.setBlockFormat(QTextBlockFormat())
+
+        scrollbar = self.txt_log.verticalScrollBar()
+        scrollbar.setValue(scrollbar.maximum())
+
+    def set_operating(self, operating: bool, task_name: str = ""):
+        """
+        @brief Set UI controls busy/interactive state.
+        @param operating True if busy running a background command.
+        @param task_name Label for spinner.
+        """
+        self.is_operating = operating
+        self.active_task_label = task_name
+
+        self.btn_scan.setEnabled(not operating)
+        self.btn_reset.setEnabled(not operating and bool(self.devices))
+        self.btn_settings.setEnabled(not operating)
+        self.btn_patch.setEnabled(
+            not operating and not self.is_port_locked and not self.current_param_exists
+        )
+        self.btn_restore.setEnabled(
+            not operating and not self.is_port_locked and self.current_param_exists
+        )
+        self.combo_ports.setEnabled(not operating)
+        self.switch.setEnabled(not operating and self.current_param_exists)
+
+        if operating:
+            self._footer_clear_timer.stop()
+            self.spinner_idx = 0
+            self.spinner_timer.start(100)
+        else:
+            self.spinner_timer.stop()
+            if task_name:
+                self._flash_footer(task_name)
+            else:
+                self.lbl_footer.setText("")
+
+        self._update_tray()
+
+    def _step_spinner(self):
+        """
+        @brief Cycle ASCII spinner frame in footer.
+        """
+        if self.is_operating:
+            frame = self.SPINNER_FRAMES[self.spinner_idx % len(self.SPINNER_FRAMES)]
+            self.spinner_idx += 1
+            self.lbl_footer.setText(f"{frame} {self.active_task_label}...")
+            self.lbl_footer.setStyleSheet(f"color: {COLOR_BLUE_BTN}; font-size: 11px; font-weight: 600;")
+
+    # --------------------------------------------------------------------------
+    # Device Scanning & State Resolution
+    # --------------------------------------------------------------------------
+
+    @staticmethod
+    def _get_port_metadata(port_name: str) -> tuple[str, str]:
+        return get_port_metadata(port_name)
+
+    def _on_hotplug_event(self, action: str, dev_name: str):
+        self.hotplug_debounce_timer.start(150)
+
+    def _on_hotplug_debounced(self):
+        self.refresh_devices()
+
+    def refresh_devices(self):
+        """
+        @brief Scan available serial ports and query driver parameters with change detection.
+        """
+        if self.is_operating:
+            return
+
+        try:
+            raw_ports = list_serial_ports("/dev", self.config.get("port_filters"))
+        except Exception as exc:
+            self.log(f"Error scanning /dev: {exc}")
+            raw_ports = []
+
+        ports_changed = raw_ports != self._last_raw_ports
+
+        if ports_changed:
+            self._last_raw_ports = raw_ports
+            scanned = []
+            for port_name in raw_ports:
+                driver, desc = self._get_port_metadata(port_name)
+                scanned.append({
+                    "port": f"/dev/{port_name}",
+                    "driver": driver,
+                    "desc": desc,
+                })
+
+            self.devices = scanned
+            current_selection = self.combo_ports.currentText()
+            self.combo_ports.blockSignals(True)
+            self.combo_ports.clear()
+
+            values = [
+                f"{d['port']} ({d['driver']}) — {d['desc']}" if d.get("desc") else f"{d['port']} ({d['driver']})"
+                for d in self.devices
+            ]
+            self.combo_ports.addItems(values)
+
+            if values:
+                if current_selection in values:
+                    self.combo_ports.setCurrentText(current_selection)
+                else:
+                    self.combo_ports.setCurrentIndex(0)
+            else:
+                self.combo_ports.addItem("No serial ports detected")
+            self.combo_ports.blockSignals(False)
+
+        if self.devices:
+            self._update_selected_info()
+        else:
+            self._set_no_device_state()
+
+    def _check_port_lock(self, port_path: str):
+        if not self.isVisible():
+            return None, None
+        return check_port_lock(port_path)
+
+    def _on_device_selected(self):
+        self._update_selected_info()
+
+    def _update_selected_info(self):
+        """
+        @brief Refresh status badge, driver pill, toggle switch, and port lock warning.
+        """
+        idx = self.combo_ports.currentIndex()
+        if idx < 0 or idx >= len(self.devices):
+            return
+
+        self.btn_reset.setEnabled(not self.is_operating)
+
+        dev = self.devices[idx]
+        driver = dev["driver"]
+        port = dev["port"]
+
+        self.lbl_driver_pill.setText(driver)
+        self.lbl_driver_pill.show()
+
+        lock_pid, lock_name = self._check_port_lock(port)
+        if lock_pid:
+            self.is_port_locked = True
+            lock_msg = f"Port is in use by {lock_name} (PID {lock_pid}). Close the application first."
+            self.lbl_port_warning.setText(f"⚠ Port in use: {lock_name} (PID {lock_pid})")
+            self._set_warning_visible(True)
+            self.btn_patch.setEnabled(False)
+            self.btn_patch.setToolTip(lock_msg)
+            self.btn_restore.setEnabled(False)
+            self.btn_restore.setToolTip(lock_msg)
+        else:
+            self.is_port_locked = False
+            self._set_warning_visible(False)
+            self.btn_patch.setToolTip("")
+            self.btn_restore.setToolTip("")
+
+        param_exists, is_protected = read_driver_shield_state(driver)
+
+        if param_exists:
+            self.current_param_exists = True
+            if is_protected:
+                self.current_protected = True
+                self.lbl_pill.setText("PROTECTED")
+                self.lbl_pill.setStyleSheet(status_badge_style("active"))
+                self.switch.setChecked(True)
+                self.switch.setEnabled(not self.is_operating)
+            else:
+                self.current_protected = False
+                self.lbl_pill.setText("PATCH INACTIVE")
+                self.lbl_pill.setStyleSheet(status_badge_style("inactive"))
+                self.switch.setChecked(False)
+                self.switch.setEnabled(not self.is_operating)
+
+            self._set_patch_btn_mode(True)
+            self.btn_patch.setText("Patch Driver")
+            self.btn_patch.setEnabled(False)
+            self.btn_restore.setText("Restore")
+            self.btn_restore.setToolTip(f"Restore stock kernel driver for '{driver}'")
+        else:
+            self._set_stock_state(driver)
+
+        if not self.is_port_locked and not self.is_operating:
+            if self.current_param_exists:
+                self.btn_restore.setEnabled(True)
+            else:
+                self.btn_patch.setEnabled(True)
+
+        self._update_tray()
+
+    def _set_patch_btn_mode(self, is_secondary: bool):
+        self.btn_patch.setProperty("secondary", is_secondary)
+        self.btn_patch.style().unpolish(self.btn_patch)
+        self.btn_patch.style().polish(self.btn_patch)
+
+    def _set_stock_state(self, driver: str):
+        """
+        @brief Update UI when stock (unpatched) driver is in use.
+        @param driver Driver module name.
+        """
+        self.current_param_exists = False
+        self.current_protected = False
+        self.lbl_pill.setText("SYSTEM DEFAULT")
+        self.lbl_pill.setStyleSheet(status_badge_style("stock"))
+        self.lbl_driver_pill.setText(driver)
+        self.lbl_driver_pill.show()
+        self.switch.setChecked(False, animated=False)
+        self.switch.setEnabled(False)
+
+        self._set_patch_btn_mode(False)
+        self.btn_patch.setText("Patch Driver")
+        self.btn_patch.setEnabled(not self.is_port_locked and not self.is_operating)
+
+        self.btn_restore.setText("Restore")
+        self.btn_restore.setEnabled(False)
+        self.btn_restore.setToolTip("Cannot restore: driver is already the original factory driver.")
+
+        self._update_tray()
+
+    def _set_no_device_state(self):
+        """
+        @brief Update UI when no serial hardware is connected.
+        """
+        self.current_param_exists = False
+        self.current_protected = False
+        self.is_port_locked = False
+        self._set_warning_visible(False)
+        self.btn_reset.setEnabled(False)
+        self.lbl_pill.setText("NO DEVICE")
+        self.lbl_pill.setStyleSheet(status_badge_style("none"))
+        self.lbl_driver_pill.hide()
+        self.switch.setChecked(False, animated=False)
+        self.switch.setEnabled(False)
+
+        self._set_patch_btn_mode(True)
+        self.btn_patch.setText("Patch Driver")
+        self.btn_patch.setEnabled(False)
+
+        self.btn_restore.setText("Restore")
+        self.btn_restore.setEnabled(False)
+        self.btn_restore.setToolTip("")
+
+        self._update_tray()
+
+    def _get_current_driver(self) -> str:
+        idx = self.combo_ports.currentIndex()
+        if 0 <= idx < len(self.devices):
+            return self.devices[idx]["driver"]
+        return "cp210x"
+
+    def _get_current_port(self) -> str:
+        idx = self.combo_ports.currentIndex()
+        if 0 <= idx < len(self.devices):
+            return self.devices[idx]["port"]
+        return ""
+
+    # --------------------------------------------------------------------------
+    # Asynchronous Execution via Core Script
+    # --------------------------------------------------------------------------
+
+    def _run_core_command(self, args: list[str], task_name: str):
+        if self.is_operating:
+            return
+
+        self.set_operating(True, task_name)
+        self.log(f"\n[ACTION] {task_name}")
+
+        self.worker = CommandWorker(args, task_name)
+        self.worker.log_signal.connect(self.log)
+        self.worker.finished_signal.connect(self._on_command_finished)
+        self.worker.start()
+
+    def _run_batch_commands(self, commands: list[tuple[list[str], str]], task_name: str):
+        if self.is_operating or not commands:
+            return
+
+        self.set_operating(True, task_name)
+        self.worker = BatchCommandWorker(commands, task_name)
+        self.worker.log_signal.connect(self.log)
+        self.worker.finished_signal.connect(self._on_command_finished)
+        self.worker.start()
+
+    def _on_command_finished(self, success: bool, msg: str):
+        self.set_operating(False, msg)
+        self.refresh_devices()
+        if not success:
+            self.log("[WARN] Operation cancelled or failed; switch reverted to match kernel state.")
+
+    # --------------------------------------------------------------------------
+    # System Tray & Autostart Companion
+    # --------------------------------------------------------------------------
+
+    def _setup_tray(self):
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray = None
+            return
+
+        self._tray_icons = {
+            "active": make_tray_icon("active"),
+            "inactive": make_tray_icon("inactive"),
+            "default": make_tray_icon("default"),
+            "none": make_tray_icon("none"),
+        }
+
+        self.tray = QSystemTrayIcon(self)
+        self.tray_menu = QMenu()
+
+        act_open = self.tray_menu.addAction("Open Control Panel")
+        font_bold = act_open.font()
+        font_bold.setBold(True)
+        act_open.setFont(font_bold)
+        act_open.triggered.connect(self._show_window)
+
+        self.tray_menu.addSeparator()
+
+        self.tray_act_device = self.tray_menu.addAction("No Device Connected")
+        self.tray_act_device.setEnabled(False)
+
+        self.tray_act_toggle = self.tray_menu.addAction("Block Reset Pins (Protected)")
+        self.tray_act_toggle.setCheckable(True)
+        self.tray_act_toggle.setEnabled(False)
+        self.tray_act_toggle.triggered.connect(self._on_tray_toggle)
+
+        self.tray_act_reset = self.tray_menu.addAction("Trigger Reset")
+        self.tray_act_reset.setEnabled(False)
+        self.tray_act_reset.triggered.connect(self.trigger_reset)
+
+        self.tray_menu.addSeparator()
+
+        act_quit = self.tray_menu.addAction("Quit")
+        act_quit.triggered.connect(self._quit_app)
+
+        self.tray.setContextMenu(self.tray_menu)
+        self.tray.activated.connect(self._on_tray_activated)
+
+        self._tray_last_state = ""
+        self._update_tray()
+        self.tray.show()
+
+    def _update_tray(self):
+        if not hasattr(self, "tray") or self.tray is None:
+            return
+
+        driver = self._get_current_driver()
+        port = self._get_current_port()
+
+        if not self.devices:
+            state = "none"
+            label = "No Device Connected ⚪"
+            tooltip = f"{APP_NAME} — No device"
+            toggle_checked = False
+            toggle_enabled = False
+        elif not self.current_param_exists:
+            state = "default"
+            label = f"{port} ({driver}) • SYSTEM DEFAULT ⚪"
+            tooltip = f"{APP_NAME}\n{port} ({driver}) — SYSTEM DEFAULT (unpatched)"
+            toggle_checked = False
+            toggle_enabled = False
+        elif self.current_protected:
+            state = "active"
+            label = f"{port} ({driver}) • PROTECTED 🟢"
+            tooltip = f"{APP_NAME}\n{port} ({driver}) — PROTECTED ✓ (Resets blocked)"
+            toggle_checked = True
+            toggle_enabled = True
+        else:
+            state = "inactive"
+            label = f"{port} ({driver}) • PATCH INACTIVE 🟠"
+            tooltip = f"{APP_NAME}\n{port} ({driver}) — PATCH INACTIVE (DTR asserts on connect)"
+            toggle_checked = False
+            toggle_enabled = True
+
+        if state != self._tray_last_state:
+            cached_icon = self._tray_icons.get(state)
+            if cached_icon is None:
+                cached_icon = make_tray_icon(state)
+                self._tray_icons[state] = cached_icon
+            self.tray.setIcon(cached_icon)
+            self._tray_last_state = state
+
+        self.tray.setToolTip(tooltip)
+        self.tray_act_device.setText(label)
+        self.tray_act_device.setIcon(QIcon())
+        self.tray_act_toggle.setChecked(toggle_checked)
+        self.tray_act_toggle.setEnabled(toggle_enabled and not self.is_operating)
+        self.tray_act_reset.setEnabled(bool(port and self.devices and not self.is_operating))
+
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason):
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            self._show_window()
+
+    def _on_tray_toggle(self, checked: bool):
+        if not self.current_param_exists or self.is_operating:
+            self.tray_act_toggle.setChecked(self.current_protected)
+            return
+
+        self.switch.setChecked(checked, animated=False)
+        self._on_switch_toggled(checked)
+
+    def _is_autostart_enabled(self) -> bool:
+        return os.path.isfile(AUTOSTART_FILE)
+
+    def _on_autostart_toggled(self, enabled: bool):
+        try:
+            entry_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "main.py")
+            write_autostart_entry(enabled, entry_script=entry_script)
+            if enabled:
+                self.log("[SUCCESS] Autostart on boot enabled.")
+                self._flash_footer("✓ Autostart on boot enabled")
+            else:
+                self.log("[INFO] Autostart on boot disabled.")
+                self._flash_footer("Autostart disabled")
+        except Exception as exc:
+            self.log(f"[ERROR] Failed to update autostart setting: {exc}")
+
+    def _show_window(self):
+        self.refresh_timer.setInterval(8000)
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized | Qt.WindowState.WindowActive)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.refresh_devices()
+
+    def _quit_app(self):
+        self._force_quit = True
+        if self.tray:
+            self.tray.hide()
+        QApplication.quit()
+
+    def closeEvent(self, event):
+        if not self._force_quit and self.tray is not None and self.tray.isVisible():
+            event.ignore()
+            self.hide()
+            self.refresh_timer.setInterval(12000)
+            trim_memory()
+        else:
+            if hasattr(self, "hotplug_monitor") and self.hotplug_monitor.isRunning():
+                self.hotplug_monitor.stop()
+            event.accept()
+
+    # --------------------------------------------------------------------------
+    # Driver & Hardware Operations
+    # --------------------------------------------------------------------------
+
+    def _on_switch_toggled(self, new_state: bool):
+        """
+        @brief Handle switch toggle event and persist via core toggle when needed.
+        @param new_state True for ON, False for OFF.
+        """
+        driver = self._get_current_driver()
+        param_file = f"/sys/module/{driver}/parameters/disable_dtr_rts"
+
+        if not os.path.isfile(param_file):
+            self.patch_driver()
+            return
+
+        label = "PROTECTED" if new_state else "PATCH INACTIVE"
+        val_arg = "1" if new_state else "0"
+        self._run_core_command(["toggle", driver, val_arg], f"Set {label}")
+
+    def patch_driver(self, force: bool = False):
+        driver = self._get_current_driver()
+        port = self._get_current_port()
+        safe_drv = html.escape(driver)
+        safe_port = html.escape(port)
+        title = "Rebuild Patch" if force else "Install Patch"
+        confirm_text = "Rebuild" if force else "Patch"
+        msg = (
+            f"Rebuild DTR/RTS shield for <b>{safe_drv}</b> "
+            f"<span style='white-space: nowrap;'>({safe_port})</span>?"
+            if force
+            else f"Install DTR/RTS shield for <b>{safe_drv}</b> "
+            f"<span style='white-space: nowrap;'>({safe_port})</span>?"
+        )
+        if not ConfirmDialog.ask(
+            self,
+            title=title,
+            message=msg,
+            confirm_text=confirm_text,
+            default_confirm=True,
+        ):
+            return
+
+        task_label = f"Rebuilding {driver}" if force else f"Patching {driver}"
+        self._run_core_command(["patch", driver, "-y"], task_label)
+
+    def patch_all_connected(self):
+        """
+        @brief Batch-patch all distinct connected unpatched drivers.
+        """
+        drivers = []
+        for dev in self.devices:
+            drv = dev.get("driver", "")
+            if drv and drv != "unknown" and drv not in drivers:
+                param_exists, _ = read_driver_shield_state(drv)
+                if not param_exists:
+                    drivers.append(drv)
+        if not drivers:
+            self._flash_footer("All connected drivers are already patched")
+            return
+        commands = [(["patch", drv, "-y"], f"Patching {drv}") for drv in drivers]
+        self._run_batch_commands(commands, f"Patching {len(drivers)} driver(s)")
+
+    def _show_card_context_menu(self, pos):
+        driver = self._get_current_driver()
+        if not self.devices or self.is_operating:
+            return
+
+        menu = QMenu(self)
+        action_rebuild = None
+        if driver and self.current_param_exists:
+            action_rebuild = menu.addAction(f"Force Rebuild Driver ({driver})")
+            action_rebuild.setEnabled(not self.is_port_locked and not self.is_operating)
+
+        distinct_unpatched = {
+            d["driver"]
+            for d in self.devices
+            if d.get("driver") and d["driver"] != "unknown" and not read_driver_shield_state(d["driver"])[0]
+        }
+        action_patch_all = None
+        if len(distinct_unpatched) > 1:
+            action_patch_all = menu.addAction(f"Patch All Connected ({len(distinct_unpatched)} drivers)")
+
+        if not menu.actions():
+            return
+
+        chosen = menu.exec(self.card.mapToGlobal(pos))
+        if chosen is not None:
+            if chosen == action_rebuild:
+                self.patch_driver(force=True)
+            elif chosen == action_patch_all:
+                self.patch_all_connected()
+
+    def _has_driver_backup(self, driver: str) -> bool:
+        return has_patched_module(driver)
+
+    def restore_driver(self):
+        driver = self._get_current_driver()
+        port = self._get_current_port()
+        safe_drv = html.escape(driver)
+        safe_port = html.escape(port)
+
+        if not ConfirmDialog.ask(
+            self,
+            title="Restore Original Driver",
+            message=(
+                f"Restore original driver for <b>{safe_drv}</b> "
+                f"<span style='white-space: nowrap;'>({safe_port})</span>?"
+            ),
+            confirm_text="Restore",
+            default_confirm=False,
+        ):
+            return
+
+        self._run_core_command(["restore", driver, "-y"], f"Restoring {driver}")
+
+    def trigger_reset(self):
+        if self.is_operating:
+            return
+
+        port = self._get_current_port()
+        driver = self._get_current_driver()
+        if not port or not os.path.exists(port):
+            self.log("[WARN] No valid serial port connected to reset.")
+            return
+
+        _, was_patch_active = read_driver_shield_state(driver) if driver else (False, False)
+
+        dtr_role = self.config.get("dtr_role", "Reset")
+        rts_role = self.config.get("rts_role", "Boot")
+
+        self.set_operating(True, f"Resetting {port}")
+        self.worker = ResetWorker(
+            port,
+            driver,
+            was_patch_active,
+            dtr_role=dtr_role,
+            rts_role=rts_role,
+        )
+        self.worker.log_signal.connect(self.log)
+        self.worker.finished_signal.connect(self._on_reset_finished)
+        self.worker.start()
+
+    def open_preferences(self):
+        dialog = PreferencesDialog(
+            parent=self,
+            config=self.config,
+            current_driver=self._get_current_driver(),
+            current_port=self._get_current_port(),
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.saved:
+            self.config = dialog.config
+            filters = self.config.get("port_filters", {})
+            active_filters = [
+                label
+                for key, label in (("usb", "USB"), ("acm", "ACM"), ("serial", "Serial"))
+                if filters.get(key)
+            ]
+            filter_str = ", ".join(active_filters) if active_filters else "None"
+            self.log(
+                f"[INFO] Settings updated: DTR={self.config.get('dtr_role')}, "
+                f"RTS={self.config.get('rts_role')}, "
+                f"Filter=[{filter_str}]"
+            )
+            self._last_raw_ports = None
+            self.refresh_devices()
+            self._flash_footer("✓ Settings saved")
+
+    def _on_reset_finished(self, success: bool, msg: str):
+        self.set_operating(False, f"✓ {msg}" if success else f"✗ {msg}")
+        self._update_selected_info()
+
+        if not self.isVisible() and hasattr(self, "tray") and self.tray is not None:
+            icon = QSystemTrayIcon.MessageIcon.Information if success else QSystemTrayIcon.MessageIcon.Warning
+            port = self._get_current_port()
+            self.tray.showMessage(APP_NAME, f"Hardware reset on {port}: {msg}", icon, 2500)

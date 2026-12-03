@@ -1,0 +1,128 @@
+# AGENTS.md — Operating Guidelines for AI Assistants
+
+This document provides essential instructions, architectural boundaries, coding conventions, and operational workflows for any AI coding assistant working on the **Serial Patcher** (`LinuxUART`) repository.
+
+For detailed developer documentation, see:
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- [docs/API.md](docs/API.md)
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
+
+---
+
+## 1. Project Purpose & Scope
+
+The **Serial Patcher** (`v2.0`) repository provides a kernel-level solution to prevent Ubuntu/Debian Linux and userspace applications from asserting `DTR`/`RTS` (pulling them LOW / 0V) when opening serial ports. This prevents connected hardware (such as Gremsy gimbals, STM32, ESP32, and Arduino boards) from experiencing unwanted resets triggered through hardware `RESET`/`NRST` lines.
+
+---
+
+## 2. Directory Layout & Invariance Rules
+
+```text
+LinuxUART/
+├── Serial_Patcher               # Standalone PyInstaller ELF executable
+├── AGENTS.md                    # Agent operational handbook (this file)
+├── README.md                    # Project overview & quick start
+├── USER_GUIDE.md                # End-user quick guide
+├── MEMORY.md                    # Long-term architectural context & ADRs
+├── Dockerfile.build             # Ubuntu 22.04 (GLIBC 2.35) build container
+├── requirements-dev.txt         # Test dependencies (pytest, pytest-cov)
+├── docs/                        # Developer documentation
+│   ├── ARCHITECTURE.md
+│   ├── API.md
+│   └── TROUBLESHOOTING.md
+├── scripts/
+│   ├── run.sh                   # Launch GUI from Python source
+│   ├── verify.sh                # Strict verification gate (syntax, pytest, QTest, coverage)
+│   ├── build.sh                 # Package standalone ELF binary via PyInstaller
+│   ├── build_docker.sh          # Build release binary inside Ubuntu 22.04 container
+│   ├── fetch_kernel_sources.sh  # Fetch & verify offline driver snapshots
+│   └── package_release.sh       # Create .tar.gz / .zip release archives
+├── tests/                       # Automated unit, sandbox lifecycle & QTest regression suite
+└── src/
+    ├── core/                    # CORE DRIVER ENGINE
+    │   ├── patch_driver.py      # 5-layer deep patch code transformer
+    │   └── uart_kernel_patch.sh # Kernel build, updates/ & DKMS install, modprobe.d persistence
+    └── gui/                     # MODULAR PYQT6 USER INTERFACE
+        ├── main.py              # Entry point, single-instance IPC, internal CLI helpers
+        ├── gui.py               # Backwards-compatible entry wrapper
+        ├── app.py               # Unified 2-card UI & state machine (UARTShieldApp)
+        ├── widgets.py           # AnimatedToggle, PortComboBox, SettingCheckBox, PreferencesDialog, ConfirmDialog, CustomTitleBar
+        ├── scanner.py           # Pure sysfs/udev scanner & Netlink uevent parser
+        ├── workers.py           # CommandWorker, BatchCommandWorker, ResetWorker, UdevHotplugMonitor
+        ├── tray.py              # HiDPI tray icon renderer & autostart manager
+        ├── styles.py            # Unified Light Mode QSS & status badge helpers
+        └── constants.py         # App metadata (v2.0), paths & config persistence
+```
+
+### Critical Invariance Rules
+1. **Core Protection**: Files in `src/core/` (`uart_kernel_patch.sh` and `patch_driver.py`) are verified against real kernel driver workflows. **Do not modify `src/core/uart_kernel_patch.sh` or `src/core/patch_driver.py`** unless the user explicitly requests changes to core logic.
+2. **Script Placement**: Operational scripts live under `scripts/` (e.g., `scripts/run.sh`, `scripts/verify.sh`, `scripts/build.sh`). Keep the repository root clean.
+3. **Preserve Git History**: Use `git mv` when renaming or moving tracked files.
+4. **Pre-Implementation Clarification & Confirmation**: Before executing any implementation request (code, UI, architecture, or documentation changes — excluding pure theoretical/lookup questions or explicit single-line typo/bug fixes):
+   - Do **not** implement immediately. First analyze the request and explore relevant files.
+   - Follow the `/grill-me` workflow using `ask_question` **one question at a time** (with a recommended answer) until all requirements and design decisions are completely clear.
+   - Once requirements are clear, present a concise summary of what you understood and **wait for the user's explicit confirmation** before editing files or running implementation steps.
+
+---
+
+## 3. Communication & Code Standards
+
+### Language
+- **User Explanations**: Vietnamese (`Tiếng Việt`).
+- **Code & Identifiers**: English.
+- **Code Comments**: English.
+- **Doxygen Documentation**: English (`@brief`, `@param`, `@return`).
+
+### Code Style
+- **C/C++**: BSD/Allman style formatting (opening brace `{` on its own line for functions, control structures, and blocks).
+- **Python**: Clean PEP 8 style, type hints where helpful, and Doxygen-style docstrings for new/modified public functions and classes.
+- **GUI Framework & Styling**: **PyQt6** (`Fusion` style) with a **Unified Light Mode** palette (`src/gui/styles.py`), frameless 2-card fixed window (`500x600`, `FramelessWindowHint` + `WA_TranslucentBackground`, Minimize & Close only), custom `ConfirmDialog`, and high-contrast Light Mode text/borders (`#334155`, `#0f172a`, `#cbd5e1`).
+
+---
+
+## 4. Workflows & Command Reference
+
+### Launching & Verifying
+```bash
+# Launch GUI from source
+./scripts/run.sh
+
+# Strict verification gate (bash -n, compileall, pytest + QTest offscreen, coverage >= 65%)
+./scripts/verify.sh
+
+# Verification gate + PyInstaller binary build & smoke check
+./scripts/verify.sh --build
+
+# Build GLIBC 2.35 compatible release binary via Docker/Podman
+./scripts/build_docker.sh
+```
+
+### Direct CLI Core Operations
+```bash
+# Check status of installed patches and active driver parameters
+./src/core/uart_kernel_patch.sh status
+
+# Patch cp210x driver (locks DTR/RTS High)
+sudo ./src/core/uart_kernel_patch.sh patch cp210x -y
+
+# Live toggle protection without reloading driver (1 = Shield Active, 0 = Inactive)
+sudo ./src/core/uart_kernel_patch.sh toggle cp210x 1
+sudo ./src/core/uart_kernel_patch.sh toggle cp210x 0
+
+# Restore factory stock driver
+sudo ./src/core/uart_kernel_patch.sh restore cp210x -y
+```
+
+---
+
+## 5. Technical Context & Gotchas
+
+1. **Root Elevation (`pkexec`)**:
+   - The GUI runs as a normal desktop user and elevates only `src/core/uart_kernel_patch.sh` commands (or `ResetWorker._write_param` fallback) via `pkexec`.
+   - Never launch the GUI directly with `sudo`, as running Qt desktop apps as root breaks X11/Wayland session integration.
+2. **Device Unbinding Quirks**:
+   - `rmmod` fails if a serial port is open in userspace. `unload_module_safely()` in `uart_kernel_patch.sh` unbinds USB interfaces prior to unloading, and `scanner.check_port_lock()` warns in the GUI if `fuser` detects an active lock.
+3. **Settings & Port Filter Guard**:
+   - `PreferencesDialog` enforces at least one checked port filter (`USB`, `ACM`, `Serial`): when only one filter remains checked, it is disabled/dimmed (`setEnabled(False)`) and `PreferencesDialog._on_filter_toggled()` also guards against programmatic unchecking.
+4. **QGroupBox Typography in Fusion QSS**:
+   - In `PREFERENCES_DIALOG_STYLESHEET` (`src/gui/styles.py`), keep `font-weight: bold;` on `QGroupBox` while explicitly setting `font-weight: normal;` on child selectors (`QGroupBox QCheckBox`, `QGroupBox QLabel`, `QGroupBox QComboBox`) so only section titles render bold.

@@ -1,0 +1,244 @@
+"""
+QTest interaction regression tests simulating real mouse clicks and keyboard shortcuts.
+"""
+
+from unittest.mock import MagicMock
+
+import pytest
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QDialog
+
+import app as app_mod
+import widgets
+
+
+@pytest.fixture
+def active_app(qapp, monkeypatch):
+    monkeypatch.setattr(app_mod, "load_user_config", lambda: {"dtr_role": "Reset", "rts_role": "Boot"})
+    monkeypatch.setattr(app_mod, "list_serial_ports", lambda *_: ["ttyUSB0"])
+    monkeypatch.setattr(app_mod, "get_port_metadata", lambda *_: ("cp210x", "CP2102N"))
+    monkeypatch.setattr(app_mod, "check_port_lock", lambda *_: (None, None))
+    monkeypatch.setattr(app_mod, "read_driver_shield_state", lambda *_: (True, True))
+    monkeypatch.setattr(app_mod, "UdevHotplugMonitor", MagicMock())
+
+    w = app_mod.UARTShieldApp(start_minimized=False)
+    w.show()
+    qapp.processEvents()
+    yield w
+    w._force_quit = True
+    w.close()
+
+
+def test_qtest_log_copy_and_clear(active_app, qapp):
+    active_app.log("[INFO] Hello v2.0")
+    assert "Hello v2.0" in active_app.txt_log.toPlainText()
+
+    QTest.mouseClick(active_app.btn_copy_log, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert "Hello v2.0" in QApplication.clipboard().text()
+    assert "copied" in active_app.lbl_footer.text().lower()
+
+    QTest.mouseClick(active_app.btn_clear, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert active_app.txt_log.toPlainText().strip() == ""
+
+    # Step badges [OK] must align to the exact same right-edge pixel X
+    from PyQt6.QtGui import QTextCursor
+    active_app.log("  [1/3] Unloading patched driver from RAM... [OK]")
+    active_app.log("  [2/3] Removing override from updates/ & updating depmod... [OK]")
+    qapp.processEvents()
+    doc = active_app.txt_log.document()
+    c0 = QTextCursor(doc.findBlockByNumber(0))
+    c0.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+    c1 = QTextCursor(doc.findBlockByNumber(1))
+    c1.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+    assert active_app.txt_log.cursorRect(c0).x() == active_app.txt_log.cursorRect(c1).x()
+
+
+def test_qtest_switch_mouse_click_and_space_shortcut(active_app, qapp, monkeypatch):
+    toggled_calls = []
+    monkeypatch.setattr(active_app, "_run_core_command", lambda args, label: toggled_calls.append((args, label)))
+    monkeypatch.setattr(app_mod.os.path, "isfile", lambda p: True)
+
+    QTest.mouseClick(active_app.switch, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert toggled_calls[-1][0] == ["toggle", "cp210x", "0"]
+
+    QTest.keyClick(active_app, Qt.Key.Key_Space)
+    qapp.processEvents()
+    assert toggled_calls[-1][0] == ["toggle", "cp210x", "1"]
+
+
+def test_qtest_scan_and_reset_buttons(active_app, qapp, monkeypatch):
+    # Clicking Scan picks up newly connected ttyUSB1
+    monkeypatch.setattr(app_mod, "list_serial_ports", lambda *_: ["ttyUSB0", "ttyUSB1"])
+    QTest.mouseClick(active_app.btn_scan, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert len(active_app.devices) == 2
+
+    # Clicking Reset Device launches ResetWorker with active port & pin config
+    fake_worker = MagicMock()
+    worker_cls = MagicMock(return_value=fake_worker)
+    monkeypatch.setattr(app_mod, "ResetWorker", worker_cls)
+    monkeypatch.setattr(app_mod.os.path, "exists", lambda p: True)
+
+    QTest.mouseClick(active_app.btn_reset, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert worker_cls.called
+    assert fake_worker.start.called
+    active_app.set_operating(False)
+
+
+def test_qtest_preferences_dialog_pin_inversion_and_save(qapp, tmp_path, monkeypatch):
+    cfg_file = tmp_path / "config.json"
+    monkeypatch.setattr(widgets, "save_user_config", lambda cfg: True)
+
+    dlg = widgets.PreferencesDialog(config={"dtr_role": "Reset", "rts_role": "Boot"})
+    dlg.show()
+    qapp.processEvents()
+
+    # Change DTR to Boot (index 1) -> RTS auto-inverts to Reset (index 1)
+    dlg.cmb_dtr.setCurrentIndex(1)
+    qapp.processEvents()
+    assert dlg.cmb_rts.currentIndex() == 1
+
+    QTest.mouseClick(dlg.btn_save, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert dlg.saved is True
+    assert dlg.config == {
+        "dtr_role": "Boot",
+        "rts_role": "Reset",
+        "port_filters": {"usb": True, "acm": False, "serial": False},
+    }
+
+
+def test_qtest_confirm_dialog_interactions(qapp, active_app):
+    dlg_accept = widgets.ConfirmDialog(
+        parent=active_app,
+        title="Install Patch",
+        message="Download, patch, and install DTR/RTS shield for <b>cp210x</b> (/dev/ttyUSB0)?",
+        confirm_text="Patch",
+        default_confirm=True,
+    )
+    assert dlg_accept.btn_confirm.text() == "Patch"
+    assert dlg_accept.btn_cancel.text() == "Cancel"
+    assert dlg_accept.btn_confirm.isDefault() is True
+    assert dlg_accept._overlay is not None
+
+    dlg_accept.show()
+    qapp.processEvents()
+    assert dlg_accept._overlay.size() == active_app.rect().size()
+    assert dlg_accept._overlay.isVisible() is True
+
+    QTest.mouseClick(dlg_accept.btn_confirm, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert dlg_accept.result() == QDialog.DialogCode.Accepted
+    assert dlg_accept._overlay is None
+
+    # Clicking backdrop outside card rejects
+    dlg_backdrop = widgets.ConfirmDialog(
+        parent=active_app,
+        title="Restore Original Driver",
+        message="Remove patched override?",
+        confirm_text="Restore",
+        default_confirm=False,
+    )
+    assert dlg_backdrop.btn_cancel.isDefault() is True
+    overlay = dlg_backdrop._overlay
+    dlg_backdrop.show()
+    qapp.processEvents()
+    QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=QPoint(4, 4))
+    qapp.processEvents()
+    assert dlg_backdrop.result() == QDialog.DialogCode.Rejected
+    assert dlg_backdrop._overlay is None
+
+    # Pressing Escape rejects
+    dlg_esc = widgets.ConfirmDialog(parent=active_app, title="Test", message="Body")
+    dlg_esc.show()
+    qapp.processEvents()
+    QTest.keyClick(dlg_esc, Qt.Key.Key_Escape)
+    qapp.processEvents()
+    assert dlg_esc.result() == QDialog.DialogCode.Rejected
+
+
+def test_qtest_patch_and_restore_use_confirm_dialog(active_app, monkeypatch):
+    calls = []
+    monkeypatch.setattr(app_mod.ConfirmDialog, "ask", staticmethod(lambda *a, **kw: calls.append(kw) or False))
+    ran = []
+    monkeypatch.setattr(active_app, "_run_core_command", lambda *a, **kw: ran.append(a))
+
+    active_app.patch_driver(force=False)
+    active_app.patch_driver(force=True)
+    active_app.restore_driver()
+
+    assert [c["confirm_text"] for c in calls] == ["Patch", "Rebuild", "Restore"]
+    assert [c["default_confirm"] for c in calls] == [True, True, False]
+    assert ran == []
+
+
+def test_qtest_window_fixed_size_and_no_maximize(active_app):
+    assert active_app.size().width() == 580
+    assert active_app.size().height() == 488
+    assert active_app.minimumSize() == active_app.maximumSize()
+    assert bool(active_app.windowFlags() & Qt.WindowType.FramelessWindowHint)
+    assert active_app.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground) is True
+    assert active_app.window_frame.objectName() == "window_frame"
+    assert not hasattr(active_app.title_bar, "btn_min")
+    assert active_app.title_bar.btn_close.isVisibleTo(active_app)
+    assert not bool(active_app.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint)
+
+
+def test_qtest_preferences_port_filter_checkboxes(active_app, monkeypatch):
+    monkeypatch.setattr(widgets, "save_user_config", lambda *_: True)
+
+    dlg = widgets.PreferencesDialog(parent=active_app, config=active_app.config)
+    dlg.show()
+    assert dlg.width() >= 490
+    assert dlg.height() >= dlg.sizeHint().height()
+    assert dlg.chk_filter_usb.isChecked() is True
+    assert dlg.chk_filter_acm.isChecked() is False
+    assert dlg.chk_filter_serial.isChecked() is False
+    # Sole remaining checked filter is disabled to signal it cannot be unchecked
+    assert dlg.chk_filter_usb.isEnabled() is False
+    assert dlg.chk_filter_acm.isEnabled() is True
+    assert dlg.chk_filter_serial.isEnabled() is True
+
+    # Cannot uncheck the last remaining checked filter
+    dlg.chk_filter_usb.setChecked(False)
+    assert dlg.chk_filter_usb.isChecked() is True
+    assert dlg.chk_filter_usb.isEnabled() is False
+
+    # Enable ACM, then all filters become enabled and USB can be unchecked while ACM locks
+    dlg.chk_filter_acm.setChecked(True)
+    assert dlg.chk_filter_usb.isEnabled() is True
+    assert dlg.chk_filter_acm.isEnabled() is True
+    dlg.chk_filter_usb.setChecked(False)
+    assert dlg.chk_filter_usb.isChecked() is False
+    assert dlg.chk_filter_acm.isChecked() is True
+    assert dlg.chk_filter_acm.isEnabled() is False
+    assert dlg.chk_filter_usb.isEnabled() is True
+
+    dlg.chk_filter_serial.setChecked(True)
+    assert dlg.chk_filter_acm.isEnabled() is True
+    dlg._save_and_accept()
+    assert dlg.saved is True
+    assert dlg.config["port_filters"] == {"usb": False, "acm": True, "serial": True}
+
+
+def test_qtest_open_preferences_save_refreshes_devices(active_app, monkeypatch):
+    monkeypatch.setattr(widgets, "save_user_config", lambda *_: True)
+
+    def fake_exec(self):
+        self.chk_filter_acm.setChecked(True)
+        self._save_and_accept()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(app_mod.PreferencesDialog, "exec", fake_exec)
+    refreshed = []
+    orig_refresh = active_app.refresh_devices
+    monkeypatch.setattr(active_app, "refresh_devices", lambda: refreshed.append(True) or orig_refresh())
+
+    active_app.open_preferences()
+    assert refreshed == [True]
+    assert active_app.config["port_filters"]["acm"] is True

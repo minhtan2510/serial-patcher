@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# run.sh — Entry Point Launcher for Linux Serial Patcher GUI
+# run.sh — Entry Point Launcher for Serial Patcher GUI
 # ==============================================================================
 
 set -euo pipefail
@@ -15,4 +15,4 @@ if ! command -v python3 &>/dev/null; then
 fi
 
 # Launch GUI from src/gui
-exec python3 "$ROOT_DIR/src/gui/gui.py" "$@"
+exec python3 "$ROOT_DIR/src/gui/main.py" "$@"

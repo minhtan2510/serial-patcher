@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# package_release.sh — Release Packaging Script for Linux Serial Patcher
+# package_release.sh — Release Packaging Script for Serial Patcher
 #
 # Packages the standalone executable and user guide into distributable
 # archives (.tar.gz and .zip) with automated SHA256 checksum generation.
@@ -9,7 +9,7 @@
 #   ./scripts/package_release.sh [version_tag]
 #
 # Examples:
-#   ./scripts/package_release.sh v1.0.0
+#   ./scripts/package_release.sh v2.0
 #   ./scripts/package_release.sh
 # ==============================================================================
 
@@ -18,18 +18,18 @@ set -euo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT_DIR"
 
-APP_NAME="Linux_Serial_Patcher"
+APP_NAME="Serial_Patcher"
 GUIDE_FILE="USER_GUIDE.md"
 RELEASE_DIR="$ROOT_DIR/release"
 
 # 1. Determine release version
 VERSION="${1:-}"
 if [ -z "$VERSION" ]; then
-    # Try git tag first, fallback to v1.0.0
+    # Try git tag first, fallback to v2.0
     if command -v git &>/dev/null && git rev-parse --git-dir &>/dev/null; then
-        VERSION=$(git describe --tags --exact-match 2>/dev/null || git describe --tags 2>/dev/null || echo "v1.0.0")
+        VERSION=$(git describe --tags --exact-match 2>/dev/null || git describe --tags 2>/dev/null || echo "v2.0")
     else
-        VERSION="v1.0.0"
+        VERSION="v2.0"
     fi
 fi
 
@@ -38,7 +38,7 @@ if [[ ! "$VERSION" =~ ^v ]]; then
     VERSION="v${VERSION}"
 fi
 
-ARCH_NAME="Linux-Serial-Patcher-${VERSION}-linux-x86_64"
+ARCH_NAME="Serial-Patcher-${VERSION}-linux-x86_64"
 
 echo "======================================================================"
 echo " Packaging Release: ${ARCH_NAME}"

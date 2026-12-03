@@ -1,0 +1,143 @@
+# Architecture
+
+This document describes the architecture, module boundaries, runtime flows, and build/verification pipeline of **Serial Patcher (`v2.0`)**.
+
+---
+
+## 1. System Overview
+
+Serial Patcher prevents Linux USB-serial and CDC-ACM drivers from asserting `DTR`/`RTS` (pulling lines LOW) when opening or closing serial ports. It combines:
+
+1. **Kernel Core (`src/core/`)**: A bash lifecycle orchestrator (`uart_kernel_patch.sh`) and a Python source transformer (`patch_driver.py`) that apply a 5-layer deep patch to Linux kernel serial drivers (`cp210x`, `ch341`, `ftdi_sio`, `pl2303`, `cdc_acm`), compile out-of-tree `.ko` modules, install them into `/lib/modules/$(uname -r)/updates/serial-patcher/`, register DKMS auto-rebuild, and persist runtime settings via `/etc/modprobe.d/`.
+2. **PyQt6 Control Panel (`src/gui/`)**: A modular, single-instance desktop GUI and system tray companion running under unprivileged user permissions, elevating only kernel operations via `pkexec`.
+3. **Build & Verification Automation (`scripts/`, `Dockerfile.build`)**: PyInstaller single-file ELF packaging (`Serial_Patcher`), Ubuntu 22.04 container builds (GLIBC 2.35 baseline), and an automated verification gate (`scripts/verify.sh`).
+
+---
+
+## 2. Layered Architecture
+
+```mermaid
+flowchart TD
+    UI["GUI Layer (src/gui/app.py, widgets.py, styles.py, tray.py)"]
+    IPC["Entry & Single-Instance IPC (src/gui/main.py)"]
+    SCAN["Sysfs / Udev Scanner (src/gui/scanner.py)"]
+    WORK["Worker Threads (src/gui/workers.py)"]
+    PKEXEC["Privilege Boundary (pkexec env ...)"]
+    CORE["Kernel Lifecycle Orchestrator (src/core/uart_kernel_patch.sh)"]
+    TRANS["5-Layer Source Patcher (src/core/patch_driver.py)"]
+    KERN["Linux Kernel / sysfs / modprobe.d / DKMS / udev"]
+
+    IPC --> UI
+    UI --> SCAN
+    UI --> WORK
+    WORK -->|patch / restore / toggle| PKEXEC
+    WORK -->|ResetWorker ioctl| KERN
+    WORK -->|UdevHotplugMonitor netlink| KERN
+    PKEXEC --> CORE
+    CORE --> TRANS
+    CORE --> KERN
+    SCAN -->|read-only sysfs & udev| KERN
+```
+
+### Layer Responsibilities
+
+| Layer | Files | Responsibility |
+| :--- | :--- | :--- |
+| **Entry & IPC** | `src/gui/main.py`, `src/gui/gui.py` | Handles internal CLI helpers (`--internal-fetch`, `--internal-patch`), enforces single-instance GUI via `QLocalServer`/`QLocalSocket`, and launches `UARTShieldApp`. `gui.py` is a backwards-compatible entry wrapper. |
+| **UI & State Machine** | `src/gui/app.py`, `src/gui/widgets.py`, `src/gui/styles.py` | Implements the frameless 2-card Light Mode UI, device/patch state machine (`no_device`, `stock`, `inactive`, `active`, `operating`), custom widgets (`AnimatedToggle`, `PortComboBox`, `SettingCheckBox`, `PreferencesDialog`, `ConfirmDialog`, `CustomTitleBar`), and log semantic formatting. |
+| **Hardware Discovery** | `src/gui/scanner.py` | Scans `/dev/ttyUSB*`, `/dev/ttyACM*`, and hardware-backed `/dev/ttyS*` ports, reads `/sys/class/tty` and `/run/udev/data`, checks `disable_dtr_rts` sysfs parameter state, checks `updates/serial-patcher/` overrides, detects port locks via `fuser`, and parses Netlink uevents. |
+| **Async Workers** | `src/gui/workers.py` | Runs `pkexec` commands off the UI thread (`CommandWorker`, `BatchCommandWorker`), executes hardware reset pulses (`ResetWorker`), and listens to `NETLINK_KOBJECT_UEVENT` (`UdevHotplugMonitor`). |
+| **Tray & Autostart** | `src/gui/tray.py` | Renders HiDPI tray icons (`make_tray_icon`) with status pips and manages `~/.config/autostart/serial-patcher.desktop`. |
+| **Config & Paths** | `src/gui/constants.py` | Defines metadata (`APP_VERSION = "v2.0"`), resolves `CORE_SCRIPT` for source and PyInstaller (`sys._MEIPASS`) execution, loads/saves `~/.config/serial-patcher/config.json`, and calls `malloc_trim(0)`. |
+| **Kernel Core** | `src/core/uart_kernel_patch.sh`, `src/core/patch_driver.py` | Resolves kernel source (bundled snapshots, `apt-get source`, or `git.kernel.org`), applies driver patches, builds `.ko`, unbinds/rebinds USB interfaces safely, installs DKMS + modprobe/udev persistence, and toggles `/sys/module/<driver>/parameters/disable_dtr_rts`. |
+
+---
+
+## 3. Core Kernel Patching Architecture
+
+Standard userspace `termios` flags (`CLOCAL`, `~HUPCL`) cannot stop reset pulses because Linux drivers assert DTR/RTS inside kernel callbacks before userspace gains full control, and userspace serial libraries issue `ioctl(TIOCMSET)` / `ioctl(TIOCMBIS)` on open.
+
+`src/core/patch_driver.py` injects a runtime-configurable `disable_dtr_rts` module parameter (`bool`, mode `0644`, default `true`) and patches driver paths:
+
+1. **Module Parameter**: Exposes `/sys/module/<driver>/parameters/disable_dtr_rts`.
+2. **Port Open Override**: Forces DTR/RTS inactive (`HIGH` / 3.3V) during open (e.g., `cp210x_open`).
+3. **IOCTL Interception**: Clears `TIOCM_DTR | TIOCM_RTS` from `set` and moves them to `clear` in `tiocmset` / `update_mctrl`.
+4. **`.dtr_rts` Callback Override**: Forces DTR/RTS inactive on open/close callbacks while `disable_dtr_rts` is enabled.
+5. **Flow Control Safeguard**: Prevents flow control updates (e.g., `cp210x_set_flow_control`) from re-asserting DTR/RTS.
+
+### Driver Installation & Persistence
+
+`src/core/uart_kernel_patch.sh` manages lifecycle via:
+- **Override location**: `/lib/modules/<kver>/updates/serial-patcher/` (takes precedence over stock `kernel/drivers/usb/...` via `depmod -a`).
+- **DKMS registration**: Registers source under `/usr/src/` so kernel upgrades automatically rebuild patched drivers.
+- **Boot persistence**: Writes `/etc/modprobe.d/serial-patcher-<module>.conf` (`options <module> disable_dtr_rts=1|0`).
+- **Sysfs permissions**: Installs udev rules (`99-serial-patcher.rules`) and sets `0666` on `disable_dtr_rts` when toggled so `ResetWorker` can pulse reset lines cleanly.
+
+---
+
+## 4. GUI Runtime Flows
+
+### 4.1 Startup & Single-Instance IPC
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant Main as src/gui/main.py
+    participant IPC as QLocalSocket / QLocalServer
+    participant App as UARTShieldApp
+
+    User->>Main: Launch ./Serial_Patcher or ./scripts/run.sh
+    Main->>Main: _handle_internal_cli() (--internal-fetch / --internal-patch)
+    Main->>IPC: Connect to serial_patcher_ipc_<uid>
+    alt Existing instance running
+        IPC-->>Main: Connected
+        Main->>IPC: Write "SHOW\n"
+        IPC->>App: Existing instance _show_window()
+        Main-->>User: Exit(0)
+    else Primary instance
+        Main->>IPC: Listen on serial_patcher_ipc_<uid>
+        Main->>App: Instantiate UARTShieldApp(start_minimized)
+        App->>App: Start UdevHotplugMonitor + initial refresh_devices()
+    end
+```
+
+### 4.2 Device Discovery & Filtering
+
+1. `UdevHotplugMonitor` listens to `AF_NETLINK` (`NETLINK_KOBJECT_UEVENT = 15`) and emits `device_changed(action, devname)` when `parse_netlink_uevent()` detects `tty` or `usb` `add`/`remove` events.
+2. `UARTShieldApp` debounces hotplug events (`300 ms` `QTimer`) and calls `refresh_devices()`.
+3. `list_serial_ports("/dev", self.config.get("port_filters"))` filters ports by user preferences (`usb`, `acm`, `serial`):
+   - `ttyUSB*`: included when `port_filters["usb"]` is `True` (default `True`).
+   - `ttyACM*`: included when `port_filters["acm"]` is `True` (default `False`).
+   - `ttyS<N>`: included when `port_filters["serial"]` is `True` (default `False`) **and** `_has_real_serial_hardware()` confirms `/sys/class/tty/<port>/device/driver` exists and `/sys/class/tty/<port>/type != "0"`.
+4. `PreferencesDialog` enforces that at least one filter checkbox remains enabled: when only 1 filter is checked, it disables that checkbox (`setEnabled(False)`, dimmed state, `ArrowCursor`, and tooltip `"At least one port filter must remain enabled"`).
+
+### 4.3 Hardware Reset Sequence (`ResetWorker`)
+
+When the user triggers **Reset Device** (button, tray action, or `Ctrl+T`), `ResetWorker`:
+1. Reads `dtr_role` and `rts_role` from user config (`DEFAULT_CONFIG`: `dtr_role="Reset"`, `rts_role="Boot"`).
+2. If the driver's reset shield is currently active (`disable_dtr_rts == Y`), temporarily writes `"N"` to `/sys/module/<driver>/parameters/disable_dtr_rts` (falling back to `pkexec tee` on `PermissionError`).
+3. Opens the TTY with `O_RDWR | O_NONBLOCK | O_NOCTTY` and uses `fcntl.ioctl` (`TIOCMBIC` / `TIOCMBIS`) to hold the Boot line inactive while pulsing the Reset line for `150 ms`.
+4. Re-arms `disable_dtr_rts` to `"Y"` in a `finally` block.
+
+---
+
+## 5. Build, Verification, and Packaging
+
+| Script / File | Purpose |
+| :--- | :--- |
+| `scripts/run.sh` | Launches `python3 src/gui/main.py "$@"`. |
+| `scripts/verify.sh` | Runs `bash -n`, `python3 -m compileall`, `pytest tests/ -v` under `QT_QPA_PLATFORM=offscreen` (with `--cov=src/core --cov=src/gui --cov-fail-under=65` if `pytest-cov` is installed), and optionally (`--build`) builds and smoke-tests `Serial_Patcher`. |
+| `scripts/build.sh` | Packages `src/gui/main.py` via PyInstaller (`--onefile --windowed`) bundling `src/core/uart_kernel_patch.sh`, `src/core/patch_driver.py`, and optional `src/core/bundled_drivers/` into `./Serial_Patcher`. |
+| `scripts/build_docker.sh` | Builds `Dockerfile.build` (`ubuntu:22.04`, GLIBC 2.35), fetches bundled driver snapshots if missing, compiles `./Serial_Patcher`, and packages release archives. |
+| `scripts/fetch_kernel_sources.sh` | Downloads and patch-verifies upstream driver sources (`5.15`, `6.1`, `6.6`, `6.8`, `6.12`, `7.0`) into `src/core/bundled_drivers/`. |
+| `scripts/package_release.sh` | Packages `./Serial_Patcher` and `USER_GUIDE.md` into `release/Serial-Patcher-<version>-linux-x86_64.{tar.gz,zip}` and generates `checksums-<version>.txt`. |
+| `.github/workflows/ci.yml` | Runs `scripts/verify.sh` on `ubuntu-22.04` and `ubuntu-24.04` for pushes and PRs to `main` and `v2`. |
+
+---
+
+## 6. Key Design Decisions & Constraints
+
+- **Privilege Separation (Verified)**: The GUI never runs as root; only `CommandWorker` / `BatchCommandWorker` (and `ResetWorker._write_param` fallback) invoke `pkexec`. Running PyQt6 GUI directly under `sudo` breaks X11/Wayland session access.
+- **Zero-Subprocess Steady-State Scanning (Verified)**: `scanner.py` reads `/dev`, `/sys/class/tty`, `/sys/module`, and `/run/udev/data` directly in Python, spawning external tools only for `fuser` lock checks or optional `udevadm` fallback.
+- **Fixed Frameless Window (Verified)**: `UARTShieldApp` uses `Qt.WindowType.FramelessWindowHint` + `WA_TranslucentBackground` with fixed geometry (`500x600`) and a custom title bar (`CustomTitleBar` with Minimize and Close buttons only).
+- **Secure Boot Constraint (Verified)**: `check_secure_boot()` in `uart_kernel_patch.sh` blocks patching if `mokutil --sb-state` reports Secure Boot enabled, because unsigned out-of-tree `.ko` modules cannot be loaded by the kernel.

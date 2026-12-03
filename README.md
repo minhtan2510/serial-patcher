@@ -1,4 +1,4 @@
-# Linux Serial Patcher
+# Serial Patcher
 
 > **Linux DTR/RTS Reset Shield & Control Panel**  
 > Prevent unwanted MCU, gimbal, and development board reboots caused by serial connections on Linux.
@@ -9,26 +9,27 @@
 
 When opening a serial port on Linux, the kernel and userspace libraries (PySerial, QtSerialPort, ROS, gimbal tools) automatically assert **DTR/RTS** lines (pulling them LOW / 0V). On microcontrollers (STM32, ESP32, Arduino) and drone gimbals (Gremsy), `DTR` is hardwired to the hardware `RESET`/`NRST` pin, triggering continuous device reboots upon connect.
 
-**Linux Serial Patcher** solves this at the kernel level by applying an out-of-tree **Deep Patch** to Linux serial drivers. It exposes a live runtime parameter (`disable_dtr_rts`) under `/sys/module/<driver>/parameters/`, allowing you to lock reset pins HIGH (3.3V) with 1 click without reconnecting USB or recompiling.
+**Serial Patcher** (`v2.0`) solves this at the kernel level by applying an out-of-tree **Deep Patch** to Linux serial drivers (installed cleanly into `updates/serial-patcher/` with DKMS auto-rebuild and `/etc/modprobe.d/` reboot persistence). It exposes a live runtime parameter (`disable_dtr_rts`) under `/sys/module/<driver>/parameters/`, allowing you to lock reset pins HIGH (3.3V) with 1 click without reconnecting USB or recompiling.
 
 ---
 
 ## Highlights
 
-- **Standalone Single Binary**: 55 MB self-contained ELF executable (`Linux_Serial_Patcher`). Zero setup required — runs on any Ubuntu/Debian system without pre-installed Python or PyQt6.
+- **Standalone Single Binary**: Self-contained ELF executable (`Serial_Patcher`). Zero setup required — runs on Ubuntu 22.04 / 24.04 and Debian 12 without pre-installed Python or PyQt6.
 - **System Tray Companion**: Minimizes silently to system tray. Features right-click quick toggle (**Block Reset Pins**) and HiDPI status glyphs (`✓` Active, `—` Inactive).
+- **DKMS & Reboot Persistence**: Automatically rebuilds patched modules on kernel updates via DKMS and persists `disable_dtr_rts` state across reboots via `/etc/modprobe.d/`.
 - **Ultra-Low Overhead**: 0 subprocess spawns in background, 0.00% idle CPU utilization, and sub-millisecond hardware scans via pure Linux sysfs/udev cache.
 - **Live On/Off Toggle**: Switch between **Protected Mode** (DTR held HIGH) and **Flash/Bootloader Mode** (DTR asserts normally) instantly.
-- **Safe Kernel Module Lifecycle**: Clean unbind/bind, local driver backups (`/var/backups/uart_dtr_patch`), and one-click restore to official Ubuntu stock driver.
+- **Safe Kernel Module Lifecycle**: Clean unbind/bind, `updates/serial-patcher/` isolation, and one-click restore to official Ubuntu/Debian stock driver.
 
 ---
 
 ## Quick Start
 
 ### 1. Run Standalone Executable (Recommended)
-Simply double-click **`Linux_Serial_Patcher`** or run from terminal:
+Simply double-click **`Serial_Patcher`** or run from terminal:
 ```bash
-./Linux_Serial_Patcher
+./Serial_Patcher
 ```
 
 ### 2. Run from Source (Development)
@@ -39,9 +40,16 @@ Simply double-click **`Linux_Serial_Patcher`** or run from terminal:
 ### 3. Rebuild Executable
 ```bash
 ./scripts/build.sh
+# Or build a GLIBC 2.35 compatible binary inside Ubuntu 22.04 Docker:
+./scripts/build_docker.sh
 ```
 
-### 4. Headless CLI Usage
+### 4. Run Verification Suite
+```bash
+./scripts/verify.sh
+```
+
+### 5. Headless CLI Usage
 For automated CI or headless servers without a desktop display:
 ```bash
 # Patch and install driver for connected adapter (e.g. cp210x, ftdi_sio)
@@ -63,19 +71,37 @@ sudo ./src/core/uart_kernel_patch.sh restore cp210x
 
 ```text
 LinuxUART/
-├── Linux_Serial_Patcher      # Standalone executable binary (zero dependencies)
+├── Serial_Patcher            # Standalone executable binary (PyInstaller)
 ├── README.md                 # Project documentation
+├── USER_GUIDE.md             # End-user quick guide
+├── AGENTS.md                 # AI assistant guidelines & invariants
 ├── MEMORY.md                 # Architecture Decision Records & persistent memory
-├── AGENT.md                  # AI pair-programming context & hardware rules
-├── .gitignore                # Git ignore rules
-├── scripts/                  # Development & build automation
+├── Dockerfile.build          # Ubuntu 22.04 container for portable binary builds
+├── requirements-dev.txt      # Development & test dependencies (pytest, pytest-cov)
+├── docs/                     # Developer documentation
+│   ├── ARCHITECTURE.md       # System design, layers, runtime & build flows
+│   ├── API.md                # CLI, Python module & widget API reference
+│   └── TROUBLESHOOTING.md    # Diagnostics & verified solutions
+├── scripts/                  # Development, verification & build automation
 │   ├── run.sh                # Launch GUI from Python source
-│   └── build.sh              # Package into standalone ELF binary via PyInstaller
+│   ├── verify.sh             # Strict verification gate (syntax, pytest, QTest, coverage)
+│   ├── build.sh              # Package into standalone ELF binary via PyInstaller
+│   ├── build_docker.sh       # Build release binary inside Ubuntu 22.04 container
+│   ├── fetch_kernel_sources.sh # Download & verify offline driver snapshots
+│   └── package_release.sh    # Create .tar.gz / .zip release archives
+├── tests/                    # Automated unit, sandbox lifecycle & QTest regression suite
 └── src/                      # Source code
     ├── core/                 # Kernel patch engine (uart_kernel_patch.sh, patch_driver.py)
-    └── gui/                  # Modern PyQt6 control panel & tray companion (gui.py)
-```
-    └── gui/                  # Modern PyQt6 control panel & tray companion (gui.py)
+    └── gui/                  # Modular PyQt6 control panel & tray companion
+        ├── main.py           # Entry point, IPC, internal CLI helpers
+        ├── gui.py            # Backwards-compatible entry wrapper
+        ├── app.py            # Unified 2-card UI & state machine
+        ├── widgets.py        # AnimatedToggle, PortComboBox, SettingCheckBox, PreferencesDialog, ConfirmDialog
+        ├── scanner.py        # Pure sysfs/udev scanner & netlink parser
+        ├── workers.py        # CommandWorker, BatchCommandWorker, ResetWorker, UdevHotplugMonitor
+        ├── tray.py           # HiDPI tray icon renderer & autostart manager
+        ├── styles.py         # Unified Light Mode QSS & status badge helpers
+        └── constants.py      # App metadata (v2.0), paths & config persistence
 ```
 
 ---
@@ -102,6 +128,16 @@ The **5-Layer Deep Patch** intervenes directly inside the kernel driver:
 3. **IOCTL Filter**: Intercepts `ioctl(TIOCMSET)` to strip `TIOCM_DTR` and `TIOCM_RTS` bits from userspace requests.
 4. **Kernel Callback Override**: Neutralizes `.dtr_rts()` driver callbacks.
 5. **Flow Control Safeguard**: Prevents `set_termios` from re-asserting modem control lines.
+
+---
+
+## Documentation
+
+- [USER_GUIDE.md](USER_GUIDE.md) — End-user quick start and GUI settings guide
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Layered architecture, runtime flows, and build pipeline
+- [docs/API.md](docs/API.md) — CLI, Python module, and widget reference
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — Common errors, diagnostics, and fixes
+- [AGENTS.md](AGENTS.md) — AI assistant operating guidelines
 
 ---
 

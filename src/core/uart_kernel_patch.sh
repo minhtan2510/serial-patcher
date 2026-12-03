@@ -35,11 +35,16 @@
 set -euo pipefail
 
 # Ensure standard system binary paths are always present in sanitized subshells (pkexec/cron/etc.)
-export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+if [ -z "${LSP_ROOT_PREFIX:-}" ]; then
+    export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+fi
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SCRIPT_NAME=$(basename "$0")
-UPDATES_SUBDIR="updates/linux-serial-patcher"
+APP_SLUG="serial-patcher"
+APP_VERSION="2.0"
+LSP_ROOT_PREFIX="${LSP_ROOT_PREFIX:-}"
+UPDATES_SUBDIR="updates/${APP_SLUG}"
 
 # Kernel version info
 KVER=$(uname -r)
@@ -491,7 +496,7 @@ patch_source()
 
 build_module()
 {
-    local kdir="/lib/modules/${KVER}/build"
+    local kdir="${LSP_ROOT_PREFIX}/lib/modules/${KVER}/build"
     local build_dir="$WORK_DIR/build"
 
     if [ ! -d "$kdir" ]; then
@@ -529,13 +534,6 @@ build_module()
         cc_ver=$("$cc_bin" -dumpversion 2>/dev/null | cut -d. -f1 || echo "")
         if [ -n "$req_ver" ] && [ -n "$cc_ver" ] && [ "$req_ver" != "$cc_ver" ]; then
             warn "Compiler version mismatch: kernel built with ${req_gcc}, system using $(basename "$cc_bin") v${cc_ver} (continuing build)"
-        fi
-    fi
-
-    # Warn if CONFIG_DEBUG_INFO_BTF is enabled and pahole is missing
-    if [ -f "$kdir/.config" ] && grep -q '^CONFIG_DEBUG_INFO_BTF=y' "$kdir/.config" 2>/dev/null; then
-        if ! command -v pahole &>/dev/null; then
-            warn "Kernel has CONFIG_DEBUG_INFO_BTF=y but 'pahole' is not installed (continuing build)"
         fi
     fi
 
@@ -581,27 +579,27 @@ unload_module_safely()
     local mod="$1"
 
     # Step 1: Unbind all USB interfaces bound to this driver
-    for dev_path in /sys/bus/usb/drivers/"${mod}"/*:*; do
+    for dev_path in "${LSP_ROOT_PREFIX}/sys/bus/usb/drivers/${mod}"/*:*; do
         if [ -e "$dev_path" ]; then
             local dev_id
             dev_id=$(basename "$dev_path")
             detail "Unbinding USB device $dev_id from ${mod} driver ..."
-            echo "$dev_id" > "/sys/bus/usb/drivers/${mod}/unbind" 2>/dev/null || true
+            echo "$dev_id" > "${LSP_ROOT_PREFIX}/sys/bus/usb/drivers/${mod}/unbind" 2>/dev/null || true
         fi
     done
 
     # Step 2: Unbind all tty ports from USB-serial driver
-    for dev_path in /sys/bus/usb-serial/drivers/"${mod}"/ttyUSB*; do
+    for dev_path in "${LSP_ROOT_PREFIX}/sys/bus/usb-serial/drivers/${mod}"/ttyUSB*; do
         if [ -e "$dev_path" ]; then
             local dev_id
             dev_id=$(basename "$dev_path")
-            echo "$dev_id" > "/sys/bus/usb-serial/drivers/${mod}/unbind" 2>/dev/null || true
+            echo "$dev_id" > "${LSP_ROOT_PREFIX}/sys/bus/usb-serial/drivers/${mod}/unbind" 2>/dev/null || true
         fi
     done
-    sleep 1
+    [ -z "$LSP_ROOT_PREFIX" ] && sleep 1
 
     # Step 3: Unload module from kernel RAM
-    if [ -d "/sys/module/${mod}" ]; then
+    if [ -d "${LSP_ROOT_PREFIX}/sys/module/${mod}" ]; then
         detail "Unloading ${mod} from kernel RAM ..."
         if ! rmmod "$mod" 2>/dev/null; then
             warn "Module ${mod} is in use by an active process."
@@ -614,7 +612,7 @@ unload_module_safely()
     fi
 
     # Verify that module is genuinely removed from RAM
-    if [ -d "/sys/module/${mod}" ]; then
+    if [ -d "${LSP_ROOT_PREFIX}/sys/module/${mod}" ]; then
         die "Module ${mod} is still resident in kernel memory!"
     fi
 
@@ -624,15 +622,16 @@ unload_module_safely()
 rebind_devices()
 {
     local mod="$1"
-    for dev_path in /sys/bus/usb/devices/*:*; do
+    for dev_path in "${LSP_ROOT_PREFIX}/sys/bus/usb/devices"/*:*; do
         if [ -e "$dev_path" ]; then
             local dev_id
             dev_id=$(basename "$dev_path")
-            if [ -f "/sys/bus/usb/drivers/${mod}/bind" ]; then
-                echo "$dev_id" > "/sys/bus/usb/drivers/${mod}/bind" 2>/dev/null || true
+            if [ -f "${LSP_ROOT_PREFIX}/sys/bus/usb/drivers/${mod}/bind" ]; then
+                echo "$dev_id" > "${LSP_ROOT_PREFIX}/sys/bus/usb/drivers/${mod}/bind" 2>/dev/null || true
             fi
         fi
     done
+    return 0
 }
 
 # ==============================================================================
@@ -641,7 +640,73 @@ rebind_devices()
 
 get_updates_dir()
 {
-    echo "/lib/modules/${KVER}/${UPDATES_SUBDIR}"
+    echo "${LSP_ROOT_PREFIX}/lib/modules/${KVER}/${UPDATES_SUBDIR}"
+}
+
+write_modprobe_persistence()
+{
+    local mod="$1"
+    local val="$2"
+    local modprobe_dir="${LSP_ROOT_PREFIX}/etc/modprobe.d"
+    local conf_file="${modprobe_dir}/${APP_SLUG}-${mod}.conf"
+    mkdir -p "$modprobe_dir"
+    cat << EOF > "$conf_file"
+# Serial Patcher ${APP_VERSION}: persist disable_dtr_rts across reboots
+options ${mod} disable_dtr_rts=${val}
+EOF
+    detail "Saved persistent module option: ${conf_file} (disable_dtr_rts=${val})"
+}
+
+remove_modprobe_persistence()
+{
+    local mod="$1"
+    local conf_file="${LSP_ROOT_PREFIX}/etc/modprobe.d/${APP_SLUG}-${mod}.conf"
+    rm -f "$conf_file" "${LSP_ROOT_PREFIX}/etc/modprobe.d/linux-serial-patcher-${mod}.conf" 2>/dev/null || true
+}
+
+install_dkms()
+{
+    local dkms_pkg="${APP_SLUG}-${MODULE}"
+    local dkms_src="${LSP_ROOT_PREFIX}/usr/src/${dkms_pkg}-${APP_VERSION}"
+
+    if ! command -v dkms &>/dev/null; then
+        detail "dkms not installed; skipping DKMS registration (direct updates/ install active)."
+        return 0
+    fi
+
+    rm -rf "$dkms_src"
+    mkdir -p "$dkms_src"
+    cp -f "$WORK_DIR/build/"*.c "$dkms_src/" 2>/dev/null || true
+    cp -f "$WORK_DIR/build/"*.h "$dkms_src/" 2>/dev/null || true
+    echo "obj-m := ${MOD_FILESTEM}.o" > "$dkms_src/Makefile"
+
+    cat << EOF > "$dkms_src/dkms.conf"
+PACKAGE_NAME="${dkms_pkg}"
+PACKAGE_VERSION="${APP_VERSION}"
+BUILT_MODULE_NAME[0]="${MOD_FILESTEM}"
+DEST_MODULE_LOCATION[0]="/${UPDATES_SUBDIR}"
+AUTOINSTALL="yes"
+EOF
+
+    dkms remove -m "$dkms_pkg" -v "$APP_VERSION" --all >/dev/null 2>&1 || true
+    if dkms add -m "$dkms_pkg" -v "$APP_VERSION" >/dev/null 2>&1 \
+        && dkms build -m "$dkms_pkg" -v "$APP_VERSION" -k "$KVER" >/dev/null 2>&1 \
+        && dkms install -m "$dkms_pkg" -v "$APP_VERSION" -k "$KVER" --force >/dev/null 2>&1; then
+        detail "Registered and installed DKMS module: ${dkms_pkg}/${APP_VERSION}"
+    else
+        warn "DKMS registration failed; direct updates/ module remains active."
+    fi
+}
+
+remove_dkms()
+{
+    local dkms_pkg="${APP_SLUG}-${MODULE}"
+    local dkms_src="${LSP_ROOT_PREFIX}/usr/src/${dkms_pkg}-${APP_VERSION}"
+
+    if command -v dkms &>/dev/null; then
+        dkms remove -m "$dkms_pkg" -v "$APP_VERSION" --all >/dev/null 2>&1 || true
+    fi
+    rm -rf "$dkms_src"
 }
 
 install_module()
@@ -727,24 +792,31 @@ install_module()
     fi
 
     # Verify that the new module is genuinely active in kernel RAM
-    if [ -f "/sys/module/${MODULE}/parameters/disable_dtr_rts" ]; then
+    local sysfs_param="${LSP_ROOT_PREFIX}/sys/module/${MODULE}/parameters/disable_dtr_rts"
+    if [ -f "$sysfs_param" ]; then
         detail "CONFIRMED: Deep Patch is ACTIVE in running kernel memory!"
-        chmod 0666 "/sys/module/${MODULE}/parameters/disable_dtr_rts" 2>/dev/null || true
+        chmod 0666 "$sysfs_param" 2>/dev/null || true
     else
-        err "Verification failed: /sys/module/${MODULE}/parameters/disable_dtr_rts was not found."
+        err "Verification failed: ${sysfs_param} was not found."
         err "The patched module could not be activated in kernel memory."
         die "Deep Patch verification failed in running kernel memory!"
     fi
 
     # Install persistent udev rule so parameter stays writable without root password
-    rm -f /etc/udev/rules.d/99-kernel-uart-patcher.rules 2>/dev/null || true
-    local udev_file="/etc/udev/rules.d/99-linux-serial-patcher.rules"
+    local udev_dir="${LSP_ROOT_PREFIX}/etc/udev/rules.d"
+    mkdir -p "$udev_dir"
+    rm -f "${udev_dir}/99-kernel-uart-patcher.rules" "${udev_dir}/99-linux-serial-patcher.rules" 2>/dev/null || true
+    local udev_file="${udev_dir}/99-serial-patcher.rules"
     cat << 'EOF' > "$udev_file"
-# Linux Serial Patcher: allow userspace to toggle DTR/RTS protection without root password
+# Serial Patcher: allow userspace to toggle DTR/RTS protection without root password
 ACTION=="add", SUBSYSTEM=="module", KERNEL=="cp210x|ch341|ftdi_sio|pl2303|cdc_acm", RUN+="/bin/sh -c 'chmod 0666 /sys/module/%k/parameters/disable_dtr_rts 2>/dev/null || true'"
 ACTION=="add", SUBSYSTEM=="tty", KERNEL=="ttyUSB*|ttyACM*", RUN+="/bin/sh -c 'chmod 0666 /sys/module/*/parameters/disable_dtr_rts 2>/dev/null || true'"
 EOF
     udevadm control --reload-rules 2>/dev/null || true
+
+    # Persist default active state across reboots & register DKMS
+    write_modprobe_persistence "$MODULE" "1"
+    install_dkms
 
     # Rebind devices
     rebind_devices "$MODULE"
@@ -790,7 +862,9 @@ cmd_restore()
         done
     fi
 
-    if [ ${#override_files[@]} -eq 0 ] && [ ! -f "/sys/module/${MODULE}/parameters/disable_dtr_rts" ]; then
+    if [ ${#override_files[@]} -eq 0 ] && [ ! -f "${LSP_ROOT_PREFIX}/sys/module/${MODULE}/parameters/disable_dtr_rts" ]; then
+        remove_dkms
+        remove_modprobe_persistence "$MODULE"
         warn "No override module found for '${MODULE}' in ${updates_dir}."
         echo -e "  ${GREEN}${BOLD}[DONE] System default driver is already active.${NC}"
         return 0
@@ -799,6 +873,8 @@ cmd_restore()
     unload_module_safely "$MODULE"
     echo -e "  [1/3] Unloading patched driver from RAM... ${GREEN}[OK]${NC}"
 
+    remove_dkms
+    remove_modprobe_persistence "$MODULE"
     rm -f "${updates_dir}/${MOD_FILESTEM}.ko"* "${updates_dir}/${MODULE}.ko"* 2>/dev/null || true
     rmdir "$updates_dir" 2>/dev/null || true
     depmod -a "$KVER"
@@ -811,13 +887,14 @@ cmd_restore()
     fi
 
     # Verify that disable_dtr_rts parameter is GONE
-    if [ -f "/sys/module/${MODULE}/parameters/disable_dtr_rts" ]; then
+    if [ -f "${LSP_ROOT_PREFIX}/sys/module/${MODULE}/parameters/disable_dtr_rts" ]; then
         warn "disable_dtr_rts parameter still present in sysfs."
     fi
 
     # Clean up udev rule if no other patched drivers exist in updates/
+    local udev_dir="${LSP_ROOT_PREFIX}/etc/udev/rules.d"
     if [ ! -d "$updates_dir" ] || [ -z "$(ls -A "$updates_dir" 2>/dev/null)" ]; then
-        rm -f /etc/udev/rules.d/99-linux-serial-patcher.rules /etc/udev/rules.d/99-kernel-uart-patcher.rules 2>/dev/null || true
+        rm -f "${udev_dir}/99-serial-patcher.rules" "${udev_dir}/99-linux-serial-patcher.rules" "${udev_dir}/99-kernel-uart-patcher.rules" 2>/dev/null || true
         udevadm control --reload-rules 2>/dev/null || true
     fi
 
@@ -834,7 +911,7 @@ cmd_toggle()
         die "Usage: sudo ./$SCRIPT_NAME toggle <module> <0|1|on|off>"
     fi
 
-    local param_path="/sys/module/${MODULE}/parameters/disable_dtr_rts"
+    local param_path="${LSP_ROOT_PREFIX}/sys/module/${MODULE}/parameters/disable_dtr_rts"
 
     if [ ! -f "$param_path" ]; then
         die "Module $MODULE does not have parameter disable_dtr_rts." \
@@ -845,12 +922,14 @@ cmd_toggle()
         1|on|true|yes|enable)
             echo "Y" > "$param_path"
             chmod 0666 "$param_path" 2>/dev/null || true
-            echo -e "[SUCCESS] PATCH ACTIVE set via sysfs."
+            write_modprobe_persistence "$MODULE" "1"
+            echo -e "[SUCCESS] PATCH ACTIVE set via sysfs (persisted in modprobe.d)."
             ;;
         0|off|false|no|disable)
             echo "N" > "$param_path"
             chmod 0666 "$param_path" 2>/dev/null || true
-            echo -e "[SUCCESS] PATCH INACTIVE set via sysfs."
+            write_modprobe_persistence "$MODULE" "0"
+            echo -e "[SUCCESS] PATCH INACTIVE set via sysfs (persisted in modprobe.d)."
             ;;
         *)
             die "Invalid toggle value: $val (use 1/on or 0/off)"
@@ -871,7 +950,7 @@ cmd_status()
     echo -e "  ${CYAN}Secure Boot:${NC} $sb_state"
 
     local headers_ok="no"
-    [ -d "/lib/modules/${KVER}/build" ] && headers_ok="yes"
+    [ -d "${LSP_ROOT_PREFIX}/lib/modules/${KVER}/build" ] && headers_ok="yes"
     echo -e "  ${CYAN}Headers:${NC}     $headers_ok"
 
     echo ""
@@ -881,9 +960,9 @@ cmd_status()
         local status="${RED}not loaded${NC}"
         local param_info=""
 
-        if [ -d "/sys/module/${mod}" ]; then
+        if [ -d "${LSP_ROOT_PREFIX}/sys/module/${mod}" ]; then
             status="${GREEN}loaded${NC}"
-            local pfile="/sys/module/${mod}/parameters/disable_dtr_rts"
+            local pfile="${LSP_ROOT_PREFIX}/sys/module/${mod}/parameters/disable_dtr_rts"
             if [ -f "$pfile" ]; then
                 local pval
                 pval=$(cat "$pfile" 2>/dev/null || echo "?")
