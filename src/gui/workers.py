@@ -73,7 +73,7 @@ class CommandWorker(QThread):
             if rc == 0:
                 if not has_done:
                     self.log_signal.emit(f"[DONE] {self.task_name} succeeded.")
-                self.finished_signal.emit(True, f"✓ {self.task_name} succeeded.")
+                self.finished_signal.emit(True, f"{self.task_name} succeeded.")
             elif rc in (126, 127):
                 self.log_signal.emit(f"[CANCEL] {self.task_name} cancelled by user.")
                 self.finished_signal.emit(False, "Operation cancelled.")
@@ -131,7 +131,7 @@ class BatchCommandWorker(QThread):
 
         if all_ok:
             self.log_signal.emit(f"[DONE] {self.task_name} succeeded.")
-            self.finished_signal.emit(True, f"✓ {self.task_name} succeeded.")
+            self.finished_signal.emit(True, f"{self.task_name} succeeded.")
         else:
             self.finished_signal.emit(False, f"{self.task_name} completed with errors.")
 

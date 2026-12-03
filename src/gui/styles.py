@@ -152,6 +152,15 @@ MAIN_WINDOW_STYLESHEET = """
         background: transparent;
         color: #1d4ed8;
     }
+    QPushButton#btn_log_action:disabled {
+        background: transparent;
+        color: #cbd5e1;
+    }
+    QPushButton#btn_log_action[copied="true"],
+    QPushButton#btn_log_action[copied="true"]:hover {
+        background: transparent;
+        color: #047857;
+    }
     QComboBox {
         background-color: #f8fafc;
         border: 1px solid #cbd5e1;

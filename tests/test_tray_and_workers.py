@@ -55,7 +55,7 @@ def test_command_worker_success_and_cancel(qapp, monkeypatch):
     results = []
     w.finished_signal.connect(lambda ok, msg: results.append((ok, msg)))
     w.run()
-    assert results == [(True, "✓ Set PROTECTED succeeded.")]
+    assert results == [(True, "Set PROTECTED succeeded.")]
 
     monkeypatch.setattr(workers.subprocess, "Popen", lambda *a, **kw: FakeProc(126, []))
     w2 = workers.CommandWorker(["patch", "cp210x", "-y"], "Patching cp210x")
@@ -93,7 +93,7 @@ def test_batch_command_worker(qapp, monkeypatch):
     results = []
     bw.finished_signal.connect(lambda ok, msg: results.append((ok, msg)))
     bw.run()
-    assert results == [(True, "✓ Patching 2 driver(s) succeeded.")]
+    assert results == [(True, "Patching 2 driver(s) succeeded.")]
 
 
 def test_reset_worker_pulses_and_rearms(qapp, tmp_path, monkeypatch):

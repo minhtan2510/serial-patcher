@@ -242,3 +242,37 @@ def test_qtest_open_preferences_save_refreshes_devices(active_app, monkeypatch):
     active_app.open_preferences()
     assert refreshed == [True]
     assert active_app.config["port_filters"]["acm"] is True
+
+
+def test_qtest_ui_icons_removed_and_log_action_states(active_app):
+    assert active_app.btn_scan.text() == "Scan"
+    assert active_app.btn_settings.text() == "Settings"
+    assert active_app.lbl_port_warning.text() == "Port in use"
+
+    # Clear existing startup logs to test empty state
+    active_app._clear_log()
+    assert active_app.txt_log.toPlainText().strip() == ""
+    assert active_app.btn_copy_log.isEnabled() is False
+    assert active_app.btn_clear.isEnabled() is False
+    assert active_app.btn_copy_log.text() == "Copy"
+
+    # Appending log enables both Copy and Clear
+    active_app.log("[INFO] Test line")
+    assert active_app.btn_copy_log.isEnabled() is True
+    assert active_app.btn_clear.isEnabled() is True
+
+    # Clicking Copy switches label to Copied and arms reset timer
+    active_app.btn_copy_log.click()
+    assert active_app.btn_copy_log.text() == "Copied"
+    assert active_app.btn_copy_log.property("copied") == "true"
+    assert active_app._copy_feedback_timer.isActive() is True
+
+    # Reset restores Copy label
+    active_app._reset_copy_button()
+    assert active_app.btn_copy_log.text() == "Copy"
+    assert active_app.btn_copy_log.property("copied") == "false"
+
+    # Clicking Clear disables both buttons again
+    active_app.btn_clear.click()
+    assert active_app.btn_copy_log.isEnabled() is False
+    assert active_app.btn_clear.isEnabled() is False

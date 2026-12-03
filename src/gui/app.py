@@ -110,6 +110,10 @@ class UARTShieldApp(QWidget):
         self._footer_clear_timer.setSingleShot(True)
         self._footer_clear_timer.timeout.connect(self._clear_footer)
 
+        self._copy_feedback_timer = QTimer(self)
+        self._copy_feedback_timer.setSingleShot(True)
+        self._copy_feedback_timer.timeout.connect(self._reset_copy_button)
+
         # Zero-latency kernel Netlink uevent monitor
         self.hotplug_monitor = UdevHotplugMonitor(self)
         self.hotplug_monitor.device_changed.connect(self._on_hotplug_event)
@@ -178,8 +182,8 @@ class UARTShieldApp(QWidget):
         body = QWidget(self.window_frame)
         body.setObjectName("window_body")
         root_layout = QVBoxLayout(body)
-        root_layout.setContentsMargins(12, 10, 12, 10)
-        root_layout.setSpacing(10)
+        root_layout.setContentsMargins(14, 14, 14, 12)
+        root_layout.setSpacing(14)
         frame_layout.addWidget(body)
 
         # ----------------------------------------------------------------------
@@ -190,19 +194,19 @@ class UARTShieldApp(QWidget):
         self.card.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.card.customContextMenuRequested.connect(self._show_card_context_menu)
         card_layout = QVBoxLayout(self.card)
-        card_layout.setContentsMargins(12, 11, 12, 11)
-        card_layout.setSpacing(10)
+        card_layout.setContentsMargins(16, 14, 16, 14)
+        card_layout.setSpacing(14)
 
         # 1a. Port Selector Dropdown & Scan Button
         port_row = QHBoxLayout()
-        port_row.setSpacing(8)
+        port_row.setSpacing(10)
 
         self.combo_ports = PortComboBox()
         self.combo_ports.currentIndexChanged.connect(self._on_device_selected)
         self.combo_ports.doubleClicked.connect(self._copy_port_to_clipboard)
         port_row.addWidget(self.combo_ports, stretch=1)
 
-        self.btn_scan = QPushButton("↻ Scan")
+        self.btn_scan = QPushButton("Scan")
         self.btn_scan.setObjectName("btn_scan")
         self.btn_scan.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_scan.clicked.connect(self.refresh_devices)
@@ -217,7 +221,7 @@ class UARTShieldApp(QWidget):
         )
         pw_layout = QHBoxLayout(self.port_warning)
         pw_layout.setContentsMargins(10, 5, 10, 5)
-        self.lbl_port_warning = QLabel("⚠ Port in use")
+        self.lbl_port_warning = QLabel("Port in use")
         self.lbl_port_warning.setStyleSheet(
             "color: #b45309; font-size: 11px; font-weight: 600; background: transparent; border: none;"
         )
@@ -232,7 +236,7 @@ class UARTShieldApp(QWidget):
 
         # 1c. Status Row: Soft-Tinted Status Box + Separate Driver Pill + Switch
         status_row = QHBoxLayout()
-        status_row.setSpacing(8)
+        status_row.setSpacing(10)
 
         self.lbl_pill = QLabel("CHECKING")
         self.lbl_pill.setObjectName("lbl_pill")
@@ -254,7 +258,7 @@ class UARTShieldApp(QWidget):
 
         # 1d. Action Row: Patch Driver (70%) + Restore (30%)
         actions = QHBoxLayout()
-        actions.setSpacing(8)
+        actions.setSpacing(10)
 
         self.btn_patch = QPushButton("Patch Driver")
         self.btn_patch.setObjectName("btn_patch")
@@ -301,15 +305,17 @@ class UARTShieldApp(QWidget):
         self.txt_log.setObjectName("txt_log")
         self.txt_log.setReadOnly(True)
         self.txt_log.document().setMaximumBlockCount(1000)
+        self.txt_log.textChanged.connect(self._update_log_actions)
 
         self.btn_clear = QPushButton("Clear")
         self.btn_clear.setObjectName("btn_log_action")
         self.btn_clear.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_clear.clicked.connect(self.txt_log.clear)
+        self.btn_clear.clicked.connect(self._clear_log)
         log_hdr_layout.addWidget(self.btn_clear)
 
         log_layout.addWidget(log_header)
         log_layout.addWidget(self.txt_log)
+        self._update_log_actions()
 
         root_layout.addWidget(self.log_card, stretch=1)
 
@@ -333,7 +339,7 @@ class UARTShieldApp(QWidget):
 
         ftr.addSpacing(6)
 
-        self.btn_settings = QPushButton("⚙ Settings")
+        self.btn_settings = QPushButton("Settings")
         self.btn_settings.setObjectName("btn_settings")
         self.btn_settings.setToolTip("Hardware Pin Mapping (DTR/RTS) and Preferences (Ctrl+,)")
         self.btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -369,6 +375,33 @@ class UARTShieldApp(QWidget):
                 clipboard.setText(port)
             self._flash_footer(f"Copied {port} to clipboard")
 
+    def _update_log_actions(self):
+        """
+        @brief Enable Copy and Clear buttons only when the activity log has content.
+        """
+        has_content = bool(self.txt_log.toPlainText().strip())
+        self.btn_copy_log.setEnabled(has_content)
+        self.btn_clear.setEnabled(has_content)
+
+    def _clear_log(self):
+        """
+        @brief Clear the activity log and reset any transient Copy button feedback.
+        """
+        self._copy_feedback_timer.stop()
+        self._reset_copy_button()
+        self.txt_log.clear()
+
+    def _reset_copy_button(self):
+        """
+        @brief Restore the Copy button label and default styling after feedback timeout.
+        """
+        self.btn_copy_log.setText("Copy")
+        self.btn_copy_log.setProperty("copied", "false")
+        style = self.btn_copy_log.style()
+        if style is not None:
+            style.unpolish(self.btn_copy_log)
+            style.polish(self.btn_copy_log)
+
     def _copy_log_to_clipboard(self):
         """
         @brief Copy entire activity log text to system clipboard.
@@ -380,7 +413,14 @@ class UARTShieldApp(QWidget):
         clipboard = QApplication.clipboard()
         if clipboard:
             clipboard.setText(text)
-        self._flash_footer("✓ Log copied to clipboard")
+        self.btn_copy_log.setText("Copied")
+        self.btn_copy_log.setProperty("copied", "true")
+        style = self.btn_copy_log.style()
+        if style is not None:
+            style.unpolish(self.btn_copy_log)
+            style.polish(self.btn_copy_log)
+        self._copy_feedback_timer.start(1500)
+        self._flash_footer("Log copied to clipboard")
 
     def _clear_footer(self):
         """
@@ -585,7 +625,7 @@ class UARTShieldApp(QWidget):
         if lock_pid:
             self.is_port_locked = True
             lock_msg = f"Port is in use by {lock_name} (PID {lock_pid}). Close the application first."
-            self.lbl_port_warning.setText(f"⚠ Port in use: {lock_name} (PID {lock_pid})")
+            self.lbl_port_warning.setText(f"Port in use: {lock_name} (PID {lock_pid})")
             self._set_warning_visible(True)
             self.btn_patch.setEnabled(False)
             self.btn_patch.setToolTip(lock_msg)
@@ -850,7 +890,7 @@ class UARTShieldApp(QWidget):
             write_autostart_entry(enabled, entry_script=entry_script)
             if enabled:
                 self.log("[SUCCESS] Autostart on boot enabled.")
-                self._flash_footer("✓ Autostart on boot enabled")
+                self._flash_footer("Autostart on boot enabled")
             else:
                 self.log("[INFO] Autostart on boot disabled.")
                 self._flash_footer("Autostart disabled")
@@ -1048,10 +1088,10 @@ class UARTShieldApp(QWidget):
             )
             self._last_raw_ports = None
             self.refresh_devices()
-            self._flash_footer("✓ Settings saved")
+            self._flash_footer("Settings saved")
 
     def _on_reset_finished(self, success: bool, msg: str):
-        self.set_operating(False, f"✓ {msg}" if success else f"✗ {msg}")
+        self.set_operating(False, msg)
         self._update_selected_info()
 
         if not self.isVisible() and hasattr(self, "tray") and self.tray is not None:
