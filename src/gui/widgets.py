@@ -101,7 +101,7 @@ def format_log_line(line: str, width_cols: int = 64) -> str:
     if re.match(r"^\[ACTION\]", body):
         return (
             '<div style="margin-top: 4px; margin-bottom: 2px; '
-            f'color: #1d4ed8; font-weight: bold;">▶ {escaped_body}</div>'
+            f'color: #1d4ed8; font-weight: bold;">{escaped_body}</div>'
         )
 
     if re.match(r"^\[(DONE|SUCCESS)\]", body):
@@ -113,13 +113,13 @@ def format_log_line(line: str, width_cols: int = 64) -> str:
     if re.match(r"^(\[(FAIL|ERROR)\]|Error\b)", body):
         return (
             f'{indent_prefix}<span style="color: #dc2626; font-weight: bold;">'
-            f"✗ {escaped_body}</span>"
+            f"{escaped_body}</span>"
         )
 
     if re.match(r"^\[CANCEL\]", body):
         return (
             f'{indent_prefix}<span style="color: #475569; font-weight: bold;">'
-            f"⊘ {escaped_body}</span>"
+            f"{escaped_body}</span>"
         )
 
     m_step_ok = re.match(r"^(\[\d+/\d+\].*?)(?:✓\s*)?\[(?:OK|DONE)\]$", body)
@@ -143,13 +143,13 @@ def format_log_line(line: str, width_cols: int = 64) -> str:
     if re.match(r"^\[ERR\]", body):
         return (
             f'{indent_prefix}<span style="color: #dc2626; font-weight: bold;">'
-            f"✗ {escaped_body}</span>"
+            f"{escaped_body}</span>"
         )
 
     if re.match(r"^(\[WARN\]|\[\!\!\])", body):
         return (
             f'{indent_prefix}<span style="color: #b45309; font-weight: bold;">'
-            f"⚠ {escaped_body}</span>"
+            f"{escaped_body}</span>"
         )
 
     if re.match(r"^\[INFO\]", body):
@@ -161,13 +161,13 @@ def format_log_line(line: str, width_cols: int = 64) -> str:
     if re.match(r"^\[RESET\]", body):
         return (
             f'{indent_prefix}<span style="color: #475569; font-weight: bold;">'
-            f"↺ {escaped_body}</span>"
+            f"{escaped_body}</span>"
         )
 
     if re.match(r"^\[FLASH\]", body):
         return (
             f'{indent_prefix}<span style="color: #0d9488; font-weight: bold;">'
-            f"⚡ {escaped_body}</span>"
+            f"{escaped_body}</span>"
         )
 
     if indent_spaces > 0:

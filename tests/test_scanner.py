@@ -165,7 +165,9 @@ def test_user_config_roundtrip(tmp_path):
 
 
 def test_format_log_line_semantic_tags():
-    assert "▶" in widgets.format_log_line("[ACTION] Patching cp210x")
+    action_html = widgets.format_log_line("[ACTION] Patching cp210x")
+    assert "#1d4ed8" in action_html
+    assert "▶" not in action_html
     assert "#15803d" in widgets.format_log_line("[DONE] Completed")
     assert "✓" not in widgets.format_log_line("  [DONE] Completed")
     assert "✓" not in widgets.format_log_line("  [1/3] Step... [OK]")
@@ -176,8 +178,19 @@ def test_format_log_line_semantic_tags():
     assert len(s1) == 60
     assert len(s2) == 60
     assert s1.endswith("[OK]") and s2.endswith("[OK]")
-    assert "#dc2626" in widgets.format_log_line("[ERROR] Failed <script>")
-    assert "&lt;script&gt;" in widgets.format_log_line("[ERROR] Failed <script>")
-    assert "⚠" in widgets.format_log_line("[WARN] Caution")
-    assert "↺" in widgets.format_log_line("[RESET] Pulsing")
+    err_html = widgets.format_log_line("[ERROR] Failed <script>")
+    assert "#dc2626" in err_html
+    assert "&lt;script&gt;" in err_html
+    assert "✗" not in err_html
+    assert "✗" not in widgets.format_log_line("[ERR] Failed")
+    assert "⊘" not in widgets.format_log_line("[CANCEL] Cancelled")
+    warn_html = widgets.format_log_line("[WARN] Caution")
+    assert "#b45309" in warn_html
+    assert "⚠" not in warn_html
+    reset_html = widgets.format_log_line("[RESET] Pulsing")
+    assert "#475569" in reset_html
+    assert "↺" not in reset_html
+    flash_html = widgets.format_log_line("[FLASH] Flashing")
+    assert "#0d9488" in flash_html
+    assert "⚡" not in flash_html
     assert "ℹ" not in widgets.format_log_line("[INFO] Settings updated")
