@@ -57,10 +57,10 @@ def test_state_transitions_stock_inactive_active(shield_app, monkeypatch):
     assert not shield_app.btn_patch.isEnabled()
     assert shield_app.btn_restore.isEnabled()
 
-    # 3. PROTECTED
+    # 3. PATCH ACTIVE
     monkeypatch.setattr(app_mod, "read_driver_shield_state", lambda *_: (True, True))
     shield_app.refresh_devices()
-    assert shield_app.lbl_pill.text() == "PROTECTED"
+    assert shield_app.lbl_pill.text() == "PATCH ACTIVE"
     assert shield_app.switch.isChecked()
     assert shield_app.switch._enabled
     assert shield_app.btn_restore.isEnabled()

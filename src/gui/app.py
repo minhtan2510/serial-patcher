@@ -644,7 +644,7 @@ class UARTShieldApp(QWidget):
             self.current_param_exists = True
             if is_protected:
                 self.current_protected = True
-                self.lbl_pill.setText("PROTECTED")
+                self.lbl_pill.setText("PATCH ACTIVE")
                 self.lbl_pill.setStyleSheet(status_badge_style("active"))
                 self.switch.setChecked(True)
                 self.switch.setEnabled(not self.is_operating)
@@ -1002,7 +1002,7 @@ class UARTShieldApp(QWidget):
             self.patch_driver()
             return
 
-        label = "PROTECTED" if new_state else "PATCH INACTIVE"
+        label = "PATCH ACTIVE" if new_state else "PATCH INACTIVE"
         val_arg = "1" if new_state else "0"
         self._run_core_command(["toggle", driver, val_arg], f"Set {label}")
 

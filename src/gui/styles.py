@@ -36,8 +36,8 @@ STATUS_BOX_BASE = (
 )
 
 DRIVER_PILL_STYLE = (
-    "background-color: #f1f5f9; color: #1e293b; border: 1px solid #cbd5e1; "
-    "border-radius: 8px; padding: 5px 10px; font-size: 11.5px; font-weight: 600;"
+    "background-color: #f8fafc; color: #64748b; border: 1px solid #e2e8f0; "
+    "border-radius: 8px; padding: 5px 10px; font-size: 11.5px; font-weight: 500;"
 )
 
 
@@ -168,8 +168,8 @@ MAIN_WINDOW_STYLESHEET = """
         padding: 6px 12px;
         padding-right: 28px;
         font-size: 12.5px;
-        font-weight: 500;
-        color: #0f172a;
+        font-weight: 400;
+        color: #475569;
     }
     QComboBox:hover {
         border: 1px solid #3b82f6;
@@ -193,31 +193,32 @@ MAIN_WINDOW_STYLESHEET = """
         selection-background-color: transparent;
     }
     QPushButton#btn_scan {
-        background-color: #ffffff;
-        color: #0f172a;
-        border: 1px solid #cbd5e1;
+        background-color: #f8fafc;
+        color: #475569;
+        border: 1px solid #e2e8f0;
         border-radius: 8px;
         padding: 6px 12px;
         font-size: 12px;
-        font-weight: 600;
+        font-weight: 500;
     }
     QPushButton#btn_scan:hover {
         background-color: #f1f5f9;
+        color: #0f172a;
         border: 1px solid #3b82f6;
     }
     QPushButton#btn_reset, QPushButton#btn_settings {
-        background-color: #ffffff;
-        color: #334155;
-        border: 1px solid #cbd5e1;
+        background-color: #f8fafc;
+        color: #64748b;
+        border: 1px solid #e2e8f0;
         border-radius: 6px;
         padding: 2px 8px;
         font-size: 11px;
-        font-weight: 600;
+        font-weight: 500;
     }
     QPushButton#btn_reset:hover, QPushButton#btn_settings:hover {
         background-color: #f1f5f9;
-        color: #0f172a;
-        border: 1px solid #94a3b8;
+        color: #334155;
+        border: 1px solid #cbd5e1;
     }
     QPushButton#btn_reset:disabled, QPushButton#btn_settings:disabled {
         color: #cbd5e1;
@@ -247,17 +248,18 @@ MAIN_WINDOW_STYLESHEET = """
         border: 1px solid #3b82f6;
     }
     QPushButton#btn_restore {
-        background-color: #ffffff;
-        color: #0f172a;
-        border: 1px solid #cbd5e1;
+        background-color: #f8fafc;
+        color: #475569;
+        border: 1px solid #e2e8f0;
         border-radius: 8px;
         padding: 8px 12px;
         font-size: 12px;
-        font-weight: 600;
+        font-weight: 500;
     }
     QPushButton#btn_restore:hover {
         background-color: #f1f5f9;
-        border: 1px solid #94a3b8;
+        color: #0f172a;
+        border: 1px solid #cbd5e1;
     }
     QPushButton#btn_patch:disabled, QPushButton#btn_restore:disabled {
         background-color: #f8fafc;

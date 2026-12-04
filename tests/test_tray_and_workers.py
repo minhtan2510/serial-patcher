@@ -51,11 +51,11 @@ def test_command_worker_success_and_cancel(qapp, monkeypatch):
             return self.returncode
 
     monkeypatch.setattr(workers.subprocess, "Popen", lambda *a, **kw: FakeProc(0, ["[OK] Step 1\n"]))
-    w = workers.CommandWorker(["toggle", "cp210x", "1"], "Set PROTECTED")
+    w = workers.CommandWorker(["toggle", "cp210x", "1"], "Set PATCH ACTIVE")
     results = []
     w.finished_signal.connect(lambda ok, msg: results.append((ok, msg)))
     w.run()
-    assert results == [(True, "Set PROTECTED succeeded.")]
+    assert results == [(True, "Set PATCH ACTIVE succeeded.")]
 
     monkeypatch.setattr(workers.subprocess, "Popen", lambda *a, **kw: FakeProc(126, []))
     w2 = workers.CommandWorker(["patch", "cp210x", "-y"], "Patching cp210x")
