@@ -68,7 +68,7 @@ class UARTShieldApp(QWidget):
     @brief Ultra-compact modern minimalist control widget for serial DTR/RTS reset shield.
     """
     WINDOW_WIDTH = 580
-    WINDOW_HEIGHT = 488
+    WINDOW_HEIGHT = 540
 
     SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
@@ -207,8 +207,9 @@ class UARTShieldApp(QWidget):
         self.combo_ports.doubleClicked.connect(self._copy_port_to_clipboard)
         port_row.addWidget(self.combo_ports, stretch=1)
 
-        self.btn_scan = QPushButton("Scan")
+        self.btn_scan = QPushButton("↻")
         self.btn_scan.setObjectName("btn_scan")
+        self.btn_scan.setFixedSize(34, 34)
         self.btn_scan.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_scan.clicked.connect(self.refresh_devices)
         port_row.addWidget(self.btn_scan)
@@ -619,7 +620,7 @@ class UARTShieldApp(QWidget):
         driver = dev["driver"]
         port = dev["port"]
 
-        self.lbl_driver_pill.setText(driver)
+        self.lbl_driver_pill.setText(driver.upper().replace("X", "x"))
         self.lbl_driver_pill.show()
 
         lock_pid, lock_name = self._check_port_lock(port)
@@ -685,7 +686,7 @@ class UARTShieldApp(QWidget):
         self.current_protected = False
         self.lbl_pill.setText("SYSTEM DEFAULT")
         self.lbl_pill.setStyleSheet(status_badge_style("stock"))
-        self.lbl_driver_pill.setText(driver)
+        self.lbl_driver_pill.setText(driver.upper().replace("X", "x"))
         self.lbl_driver_pill.show()
         self.switch.setChecked(False, animated=False)
         self.switch.setEnabled(False)

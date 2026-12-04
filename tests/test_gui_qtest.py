@@ -219,7 +219,7 @@ def test_qtest_patch_and_restore_use_confirm_dialog(active_app, monkeypatch):
 
 def test_qtest_window_fixed_size_and_no_maximize(active_app):
     assert active_app.size().width() == 580
-    assert active_app.size().height() == 488
+    assert active_app.size().height() == 540
     assert active_app.minimumSize() == active_app.maximumSize()
     assert bool(active_app.windowFlags() & Qt.WindowType.FramelessWindowHint)
     assert active_app.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground) is True
@@ -285,7 +285,7 @@ def test_qtest_open_preferences_save_refreshes_devices(active_app, monkeypatch):
 
 
 def test_qtest_ui_icons_removed_and_log_action_states(active_app):
-    assert active_app.btn_scan.text() == "Scan"
+    assert active_app.btn_scan.text() == "↻"
     assert active_app.btn_settings.text() == "Settings"
     assert active_app.lbl_port_warning.text() == "Port in use"
 

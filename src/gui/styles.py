@@ -31,13 +31,13 @@ COLOR_BLUE_BTN = "#2563eb"        # Blue 600
 COLOR_BLUE_HOVER = "#1d4ed8"      # Blue 700
 
 STATUS_BOX_BASE = (
-    "border-radius: 10px; padding: 7px 14px; font-size: 12.5px; "
+    "border-radius: 10px; padding: 9px 14px; font-size: 12.5px; "
     "font-weight: 700; letter-spacing: 0.3px;"
 )
 
 DRIVER_PILL_STYLE = (
     "background-color: #f8fafc; color: #64748b; border: 1px solid #e2e8f0; "
-    "border-radius: 8px; padding: 5px 10px; font-size: 11.5px; font-weight: 500;"
+    "border-radius: 6px; padding: 3px 8px; font-size: 10.5px; font-weight: 500;"
 )
 
 
@@ -197,8 +197,8 @@ MAIN_WINDOW_STYLESHEET = """
         color: #475569;
         border: 1px solid #e2e8f0;
         border-radius: 8px;
-        padding: 6px 12px;
-        font-size: 12px;
+        padding: 0px;
+        font-size: 15px;
         font-weight: 500;
     }
     QPushButton#btn_scan:hover {

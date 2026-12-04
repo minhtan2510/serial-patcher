@@ -41,7 +41,7 @@ def test_state_transitions_stock_inactive_active(shield_app, monkeypatch):
     monkeypatch.setattr(app_mod, "read_driver_shield_state", lambda *_: (False, False))
     shield_app.refresh_devices()
     assert shield_app.lbl_pill.text() == "SYSTEM DEFAULT"
-    assert shield_app.lbl_driver_pill.text() == "cp210x"
+    assert shield_app.lbl_driver_pill.text() == "CP210x"
     assert shield_app.lbl_driver_pill.isVisible()
     assert shield_app.btn_patch.text() == "Patch Driver"
     assert shield_app.btn_patch.isEnabled()
