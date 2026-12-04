@@ -7,6 +7,7 @@ import os
 
 from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QTimer, Qt
 from PyQt6.QtGui import (
+    QActionGroup,
     QIcon,
     QKeySequence,
     QShortcut,
@@ -795,10 +796,17 @@ class UARTShieldApp(QWidget):
 
         self.tray_menu.addSeparator()
 
+        self.tray_switch_menu = self.tray_menu.addMenu("Switch Port")
+        self.tray_switch_action = self.tray_switch_menu.menuAction()
+        self.tray_switch_action.setVisible(False)
+
+        self.tray_switch_separator = self.tray_menu.addSeparator()
+        self.tray_switch_separator.setVisible(False)
+
         self.tray_act_device = self.tray_menu.addAction("No Device Connected")
         self.tray_act_device.setEnabled(False)
 
-        self.tray_act_toggle = self.tray_menu.addAction("Block Reset Pins (Protected)")
+        self.tray_act_toggle = self.tray_menu.addAction("Block Reset Pin")
         self.tray_act_toggle.setCheckable(True)
         self.tray_act_toggle.setEnabled(False)
         self.tray_act_toggle.triggered.connect(self._on_tray_toggle)
@@ -819,6 +827,48 @@ class UARTShieldApp(QWidget):
         self._update_tray()
         self.tray.show()
 
+    def _update_tray_switch_menu(self):
+        """
+        @brief Populate the Switch Port tray submenu when multiple devices are connected.
+        """
+        if not hasattr(self, "tray_switch_menu"):
+            return
+
+        self.tray_switch_menu.clear()
+        if len(self.devices) <= 1:
+            self.tray_switch_action.setVisible(False)
+            if hasattr(self, "tray_switch_separator"):
+                self.tray_switch_separator.setVisible(False)
+            return
+
+        self.tray_switch_action.setVisible(True)
+        if hasattr(self, "tray_switch_separator"):
+            self.tray_switch_separator.setVisible(True)
+        self.tray_switch_menu.setEnabled(not self.is_operating)
+        current_idx = self.combo_ports.currentIndex()
+        group = QActionGroup(self.tray_switch_menu)
+        group.setExclusive(True)
+        state_cache: dict[str, str] = {}
+
+        for idx, dev in enumerate(self.devices):
+            driver = dev["driver"]
+            status_text = state_cache.get(driver)
+            if status_text is None:
+                param_exists, is_protected = read_driver_shield_state(driver)
+                if not param_exists:
+                    status_text = "SYSTEM DEFAULT"
+                elif is_protected:
+                    status_text = "PATCH ACTIVE"
+                else:
+                    status_text = "PATCH INACTIVE"
+                state_cache[driver] = status_text
+
+            act = self.tray_switch_menu.addAction(f"{dev['port']} ({driver}) - {status_text}")
+            act.setCheckable(True)
+            act.setChecked(idx == current_idx)
+            act.triggered.connect(lambda _checked=False, target_idx=idx: self.combo_ports.setCurrentIndex(target_idx))
+            group.addAction(act)
+
     def _update_tray(self):
         if not hasattr(self, "tray") or self.tray is None:
             return
@@ -828,26 +878,26 @@ class UARTShieldApp(QWidget):
 
         if not self.devices:
             state = "none"
-            label = "No Device Connected ⚪"
-            tooltip = f"{APP_NAME} — No device"
+            label = "No Device Connected"
+            tooltip = f"{APP_NAME} - No device"
             toggle_checked = False
             toggle_enabled = False
         elif not self.current_param_exists:
             state = "default"
-            label = f"{port} ({driver}) • SYSTEM DEFAULT ⚪"
-            tooltip = f"{APP_NAME}\n{port} ({driver}) — SYSTEM DEFAULT (unpatched)"
+            label = f"{port} ({driver}) - SYSTEM DEFAULT"
+            tooltip = f"{APP_NAME}\n{port} ({driver}) - SYSTEM DEFAULT (unpatched)"
             toggle_checked = False
             toggle_enabled = False
         elif self.current_protected:
             state = "active"
-            label = f"{port} ({driver}) • PROTECTED 🟢"
-            tooltip = f"{APP_NAME}\n{port} ({driver}) — PROTECTED ✓ (Resets blocked)"
+            label = f"{port} ({driver}) - PATCH ACTIVE"
+            tooltip = f"{APP_NAME}\n{port} ({driver}) - PATCH ACTIVE (Resets blocked)"
             toggle_checked = True
             toggle_enabled = True
         else:
             state = "inactive"
-            label = f"{port} ({driver}) • PATCH INACTIVE 🟠"
-            tooltip = f"{APP_NAME}\n{port} ({driver}) — PATCH INACTIVE (DTR asserts on connect)"
+            label = f"{port} ({driver}) - PATCH INACTIVE"
+            tooltip = f"{APP_NAME}\n{port} ({driver}) - PATCH INACTIVE (DTR asserts on connect)"
             toggle_checked = False
             toggle_enabled = True
 
@@ -865,6 +915,7 @@ class UARTShieldApp(QWidget):
         self.tray_act_toggle.setChecked(toggle_checked)
         self.tray_act_toggle.setEnabled(toggle_enabled and not self.is_operating)
         self.tray_act_reset.setEnabled(bool(port and self.devices and not self.is_operating))
+        self._update_tray_switch_menu()
 
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason):
         if reason in (

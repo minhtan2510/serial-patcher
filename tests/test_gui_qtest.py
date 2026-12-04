@@ -276,3 +276,73 @@ def test_qtest_ui_icons_removed_and_log_action_states(active_app):
     active_app.btn_clear.click()
     assert active_app.btn_copy_log.isEnabled() is False
     assert active_app.btn_clear.isEnabled() is False
+
+
+def test_qtest_tray_menu_labels_and_quick_actions(active_app, monkeypatch):
+    monkeypatch.setattr(app_mod.QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: True))
+    monkeypatch.setattr(app_mod.QSystemTrayIcon, "show", lambda self: None)
+    monkeypatch.setattr(app_mod.QSystemTrayIcon, "setIcon", lambda self, icon: None)
+
+    active_app._setup_tray()
+    assert active_app.tray is not None
+    assert active_app.tray_act_toggle.text() == "Block Reset Pin"
+    assert active_app.tray_switch_action.isVisible() is False
+
+    # Single device: Switch Port remains hidden, labels use PATCH ACTIVE / INACTIVE / SYSTEM DEFAULT without emoji
+    active_app.devices = [{"port": "/dev/ttyUSB0", "driver": "cp210x", "desc": "CP2102"}]
+    active_app.combo_ports.blockSignals(True)
+    active_app.combo_ports.clear()
+    active_app.combo_ports.addItem("/dev/ttyUSB0 (cp210x) — CP2102")
+    active_app.combo_ports.setCurrentIndex(0)
+    active_app.combo_ports.blockSignals(False)
+
+    active_app.current_param_exists = True
+    active_app.current_protected = True
+    active_app._update_tray()
+    assert active_app.tray_act_device.text() == "/dev/ttyUSB0 (cp210x) - PATCH ACTIVE"
+    assert active_app.tray_switch_action.isVisible() is False
+
+    active_app.current_protected = False
+    active_app._update_tray()
+    assert active_app.tray_act_device.text() == "/dev/ttyUSB0 (cp210x) - PATCH INACTIVE"
+
+    active_app.current_param_exists = False
+    active_app._update_tray()
+    assert active_app.tray_act_device.text() == "/dev/ttyUSB0 (cp210x) - SYSTEM DEFAULT"
+    assert active_app.tray_switch_separator.isVisible() is False
+
+    # Verify Switch Port and its separator sit above the status line in tray_menu
+    menu_actions = active_app.tray_menu.actions()
+    assert menu_actions.index(active_app.tray_switch_action) < menu_actions.index(active_app.tray_switch_separator)
+    assert menu_actions.index(active_app.tray_switch_separator) < menu_actions.index(active_app.tray_act_device)
+
+    # Multiple devices: Switch Port submenu + separator appear with per-port status and switch combo_ports index
+    monkeypatch.setattr(
+        app_mod,
+        "read_driver_shield_state",
+        lambda drv: (True, True) if drv == "cp210x" else (False, False),
+    )
+    active_app.devices = [
+        {"port": "/dev/ttyUSB0", "driver": "cp210x", "desc": "CP2102"},
+        {"port": "/dev/ttyACM0", "driver": "cdc_acm", "desc": "STM32"},
+    ]
+    active_app.combo_ports.blockSignals(True)
+    active_app.combo_ports.clear()
+    active_app.combo_ports.addItem("/dev/ttyUSB0 (cp210x) — CP2102")
+    active_app.combo_ports.addItem("/dev/ttyACM0 (cdc_acm) — STM32")
+    active_app.combo_ports.setCurrentIndex(0)
+    active_app.combo_ports.blockSignals(False)
+    active_app._update_tray()
+
+    assert active_app.tray_switch_action.isVisible() is True
+    assert active_app.tray_switch_separator.isVisible() is True
+    switch_actions = active_app.tray_switch_menu.actions()
+    assert [a.text() for a in switch_actions] == [
+        "/dev/ttyUSB0 (cp210x) - PATCH ACTIVE",
+        "/dev/ttyACM0 (cdc_acm) - SYSTEM DEFAULT",
+    ]
+    assert switch_actions[0].isChecked() is True
+    assert switch_actions[1].isChecked() is False
+
+    switch_actions[1].trigger()
+    assert active_app.combo_ports.currentIndex() == 1
