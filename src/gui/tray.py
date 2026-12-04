@@ -104,6 +104,45 @@ def make_tray_icon(state: str) -> QIcon:
     return QIcon(pixmap)
 
 
+def make_status_dot_icon(state: str) -> QIcon:
+    """
+    @brief Render a crisp HiDPI status dot icon for the system tray menu.
+    @param state State string: 'active', 'inactive', 'default', or 'none'.
+    @return QIcon instance representing the current port/driver status.
+    """
+    scale = 2.0
+    logical_size = 16
+    pixmap = QPixmap(int(logical_size * scale), int(logical_size * scale))
+    pixmap.setDevicePixelRatio(scale)
+    pixmap.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+    center = QPointF(logical_size / 2.0, logical_size / 2.0)
+    radius = 5.2
+
+    if state == "active":
+        fill = QColor("#10b981")
+        border = QColor("#047857")
+    elif state == "inactive":
+        fill = QColor("#f59e0b")
+        border = QColor("#b45309")
+    elif state == "default":
+        fill = QColor("#64748b")
+        border = QColor("#334155")
+    else:
+        fill = QColor(203, 213, 225, 110)
+        border = QColor("#64748b")
+
+    painter.setPen(QPen(border, 1.3))
+    painter.setBrush(QBrush(fill))
+    painter.drawEllipse(center, radius, radius)
+
+    painter.end()
+    return QIcon(pixmap)
+
+
 def get_autostart_exec_command(entry_script: str) -> str:
     """
     @brief Resolve the absolute command path to launch this tool minimized.

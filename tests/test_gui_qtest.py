@@ -287,6 +287,7 @@ def test_qtest_tray_menu_labels_and_quick_actions(active_app, monkeypatch):
     assert active_app.tray is not None
     assert active_app.tray_act_toggle.text() == "Block Reset Pin"
     assert active_app.tray_switch_action.isVisible() is False
+    assert not active_app.tray_act_device.icon().isNull()
 
     # Single device: Switch Port remains hidden, labels use PATCH ACTIVE / INACTIVE / SYSTEM DEFAULT without emoji
     active_app.devices = [{"port": "/dev/ttyUSB0", "driver": "cp210x", "desc": "CP2102"}]
@@ -300,21 +301,28 @@ def test_qtest_tray_menu_labels_and_quick_actions(active_app, monkeypatch):
     active_app.current_protected = True
     active_app._update_tray()
     assert active_app.tray_act_device.text() == "/dev/ttyUSB0 (cp210x) - PATCH ACTIVE"
+    assert not active_app.tray_act_device.icon().isNull()
     assert active_app.tray_switch_action.isVisible() is False
 
     active_app.current_protected = False
     active_app._update_tray()
     assert active_app.tray_act_device.text() == "/dev/ttyUSB0 (cp210x) - PATCH INACTIVE"
+    assert not active_app.tray_act_device.icon().isNull()
 
     active_app.current_param_exists = False
     active_app._update_tray()
     assert active_app.tray_act_device.text() == "/dev/ttyUSB0 (cp210x) - SYSTEM DEFAULT"
+    assert not active_app.tray_act_device.icon().isNull()
     assert active_app.tray_switch_separator.isVisible() is False
 
-    # Verify Switch Port and its separator sit above the status line in tray_menu
+    # Verify Switch Port and its separator sit above the status line, and Trigger Reset is separated
     menu_actions = active_app.tray_menu.actions()
     assert menu_actions.index(active_app.tray_switch_action) < menu_actions.index(active_app.tray_switch_separator)
     assert menu_actions.index(active_app.tray_switch_separator) < menu_actions.index(active_app.tray_act_device)
+    toggle_idx = menu_actions.index(active_app.tray_act_toggle)
+    reset_idx = menu_actions.index(active_app.tray_act_reset)
+    assert reset_idx == toggle_idx + 2
+    assert menu_actions[toggle_idx + 1].isSeparator() is True
 
     # Multiple devices: Switch Port submenu + separator appear with per-port status and switch combo_ports index
     monkeypatch.setattr(

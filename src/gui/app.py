@@ -50,7 +50,7 @@ from styles import (
     MAIN_WINDOW_STYLESHEET,
     status_badge_style,
 )
-from tray import make_tray_icon, write_autostart_entry
+from tray import make_status_dot_icon, make_tray_icon, write_autostart_entry
 from widgets import (
     AnimatedToggle,
     ConfirmDialog,
@@ -784,6 +784,12 @@ class UARTShieldApp(QWidget):
             "default": make_tray_icon("default"),
             "none": make_tray_icon("none"),
         }
+        self._tray_status_icons = {
+            "active": make_status_dot_icon("active"),
+            "inactive": make_status_dot_icon("inactive"),
+            "default": make_status_dot_icon("default"),
+            "none": make_status_dot_icon("none"),
+        }
 
         self.tray = QSystemTrayIcon(self)
         self.tray_menu = QMenu()
@@ -810,6 +816,8 @@ class UARTShieldApp(QWidget):
         self.tray_act_toggle.setCheckable(True)
         self.tray_act_toggle.setEnabled(False)
         self.tray_act_toggle.triggered.connect(self._on_tray_toggle)
+
+        self.tray_menu.addSeparator()
 
         self.tray_act_reset = self.tray_menu.addAction("Trigger Reset")
         self.tray_act_reset.setEnabled(False)
@@ -909,9 +917,14 @@ class UARTShieldApp(QWidget):
             self.tray.setIcon(cached_icon)
             self._tray_last_state = state
 
+        status_icon = self._tray_status_icons.get(state)
+        if status_icon is None:
+            status_icon = make_status_dot_icon(state)
+            self._tray_status_icons[state] = status_icon
+
         self.tray.setToolTip(tooltip)
         self.tray_act_device.setText(label)
-        self.tray_act_device.setIcon(QIcon())
+        self.tray_act_device.setIcon(status_icon)
         self.tray_act_toggle.setChecked(toggle_checked)
         self.tray_act_toggle.setEnabled(toggle_enabled and not self.is_operating)
         self.tray_act_reset.setEnabled(bool(port and self.devices and not self.is_operating))
