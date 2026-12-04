@@ -651,7 +651,6 @@ class CustomTitleBar(QFrame):
         self.btn_close.setObjectName("btn_win_close")
         self.btn_close.setFixedSize(26, 26)
         self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_close.setToolTip("Close")
         if parent is not None:
             self.btn_close.clicked.connect(parent.close)
         layout.addWidget(self.btn_close)
