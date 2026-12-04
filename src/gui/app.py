@@ -992,7 +992,7 @@ class UARTShieldApp(QWidget):
 
     def _on_switch_toggled(self, new_state: bool):
         """
-        @brief Handle switch toggle event and persist via core toggle when needed.
+        @brief Handle switch toggle event: try direct sysfs write first, fallback to pkexec.
         @param new_state True for ON, False for OFF.
         """
         driver = self._get_current_driver()
@@ -1003,6 +1003,20 @@ class UARTShieldApp(QWidget):
             return
 
         label = "PATCH ACTIVE" if new_state else "PATCH INACTIVE"
+        val_str = "Y" if new_state else "N"
+
+        try:
+            with open(param_file, "w", encoding="utf-8") as f:
+                f.write(val_str)
+            self.log(f"[SUCCESS] {driver}: {label}")
+            self._update_selected_info()
+            self._flash_footer(label)
+            return
+        except PermissionError:
+            self.log("[INFO] Elevating via pkexec...")
+        except Exception as e:
+            self.log(f"[WARN] Sysfs write failed ({e}), retrying via pkexec...")
+
         val_arg = "1" if new_state else "0"
         self._run_core_command(["toggle", driver, val_arg], f"Set {label}")
 

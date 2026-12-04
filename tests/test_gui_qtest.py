@@ -70,6 +70,46 @@ def test_qtest_switch_mouse_click_and_space_shortcut(active_app, qapp, monkeypat
     assert toggled_calls[-1][0] == ["toggle", "cp210x", "1"]
 
 
+def test_qtest_switch_direct_sysfs_write_and_pkexec_fallback(active_app, qapp, tmp_path, monkeypatch):
+    import builtins
+
+    toggled_calls = []
+    monkeypatch.setattr(active_app, "_run_core_command", lambda args, label: toggled_calls.append((args, label)))
+    monkeypatch.setattr(app_mod.os.path, "isfile", lambda p: True)
+
+    fake_param = tmp_path / "disable_dtr_rts"
+    real_open = builtins.open
+    target_path = "/sys/module/cp210x/parameters/disable_dtr_rts"
+
+    def fake_open_ok(path, mode="r", *args, **kwargs):
+        if path == target_path and "w" in mode:
+            return real_open(fake_param, mode, *args, **kwargs)
+        return real_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", fake_open_ok)
+    monkeypatch.setattr(app_mod, "read_driver_shield_state", lambda *_: (True, False))
+
+    QTest.mouseClick(active_app.switch, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+
+    assert toggled_calls == []
+    assert fake_param.read_text(encoding="utf-8") == "N"
+    assert "cp210x: PATCH INACTIVE" in active_app.txt_log.toPlainText()
+    assert active_app.lbl_pill.text() == "PATCH INACTIVE"
+
+    def fake_open_denied(path, mode="r", *args, **kwargs):
+        if path == target_path and "w" in mode:
+            raise PermissionError("mocked EACCES")
+        return real_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", fake_open_denied)
+    QTest.mouseClick(active_app.switch, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+
+    assert toggled_calls == [(["toggle", "cp210x", "1"], "Set PATCH ACTIVE")]
+    assert "Elevating via pkexec..." in active_app.txt_log.toPlainText()
+
+
 def test_qtest_scan_and_reset_buttons(active_app, qapp, monkeypatch):
     # Clicking Scan picks up newly connected ttyUSB1
     monkeypatch.setattr(app_mod, "list_serial_ports", lambda *_: ["ttyUSB0", "ttyUSB1"])
