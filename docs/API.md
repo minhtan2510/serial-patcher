@@ -1,6 +1,6 @@
 # API & CLI Reference
 
-This document covers the public CLI interfaces, Python modules, classes, and helper functions in **Serial Patcher (`v2.0`)**.
+This document covers the public CLI interfaces, Python modules, classes, and helper functions in **Serial Patcher (`v2.1`)**.
 
 ---
 
@@ -73,7 +73,7 @@ All chipset functions raise `ValueError` if expected upstream kernel patterns ar
 
 ### Constants
 
-- `APP_NAME = "Serial Patcher"`, `APP_VERSION = "v2.0"`, `APP_SLUG = "serial-patcher"`, `BINARY_NAME = "Serial_Patcher"`
+- `APP_NAME = "Serial Patcher"`, `APP_VERSION = "v2.1"`, `APP_SLUG = "serial-patcher"`, `BINARY_NAME = "Serial_Patcher"`
 - `CONFIG_FILE`: `~/.config/serial-patcher/config.json`
 - `AUTOSTART_FILE`: `~/.config/autostart/serial-patcher.desktop`
 - `APP_ICON_FILE`: `~/.local/share/icons/serial-patcher.png`
@@ -133,17 +133,20 @@ All chipset functions raise `ValueError` if expected upstream kernel patterns ar
 ## 7. GUI Controller, Widgets, Styles & Tray
 
 ### `UARTShieldApp` (`src/gui/app.py`)
-- Fixed `500x600` frameless `QWidget` controller managing the port selector, state badges, patch/toggle/restore/reset actions, log card, context menu (`Patch All Connected`), keyboard shortcuts (`Space`, `F5`, `Ctrl+T`, `Ctrl+,`), and system tray integration.
+- Fixed `580x540` frameless `QWidget` controller managing the port selector, driver pill (`_format_driver_name()`, e.g., `cp210x` → `CP210x`), state badges (`PATCH ACTIVE`, `PATCH INACTIVE`, `SYSTEM DEFAULT`, `NO DEVICE`), direct sysfs toggle with `pkexec` fallback, patch/restore/reset actions, `ACTIVITY LOG` header (`Copy` / `Clear`), context menu (`Force Rebuild Driver`, `Patch All Connected`), keyboard shortcuts (`Space`, `F5`, `Ctrl+T`, `Ctrl+,`), and system tray integration (2-line device/status header and `Switch Port` submenu formatted `<port> (<Driver>) · <STATUS>`).
 
 ### Custom Widgets (`src/gui/widgets.py`)
-- `AnimatedToggle`: Custom painted switch (`QPropertyAnimation` on `thumb_pos`), supports `setState(is_on, animate=True)` and emits `toggled(bool)`.
-- `PortComboBox` / `PortItemDelegate`: Custom painted dropdown with status dot indicator.
+- `paint_rounded_surface(painter, rect, radius, fill, border=None, border_width=1.0) -> None`: Paints subpixel-aligned, anti-aliased rounded rectangles and optional strokes.
+- `SmoothButton(QPushButton)`: Subpixel anti-aliased button subclass used for `btn_scan`, `btn_patch`, `btn_restore`, `btn_reset`, `btn_settings`, `btn_dialog_cancel`, and `btn_dialog_confirm` with unified Slate hover/focus states.
+- `AnimatedToggle`: Custom painted switch (`QPropertyAnimation` on `thumbPosition`), supports `setChecked(checked: bool, animated: bool = True)`, `isChecked() -> bool`, and emits `toggled(bool)`.
+- `PortComboBox` / `PortItemDelegate`: Anti-aliased vector dropdown (`paint_rounded_surface`, Slate hover/popup border, vector chevron, `doubleClicked` signal) with full-row hover highlight delegate.
 - `SettingCheckBox`: Custom `QPainter` 16x16 checkbox supporting enabled, hover, and disabled/dimmed states.
-- `PreferencesDialog`: Settings modal configuring **Pin Mapping** (`DTR` / `RTS` roles), **Port Filter** (`USB`, `ACM`, `Serial` with last-checked lock enforcement), and **Startup** (`Start Minimized on Boot`).
-- `ConfirmDialog`: Frameless confirmation modal with `_BackdropOverlay` dimming the parent window.
-- `CustomTitleBar`: Frameless header with drag-to-move, Minimize, and Close buttons.
-- `format_log_line(line: str, width_cols: int = 64) -> str`: Converts core log tags (`[OK]`, `[ERR]`, `[WARN]`, `[DONE]`, `[SUCCESS]`, `[RESET]`, `[INFO]`, `[CANCEL]`, `[FAIL]`, `[ERROR]`, `[ACTION]`) into styled HTML lines.
+- `PreferencesDialog`: Frameless modal card (`#preferences_card`, `460px` card width) with `_BackdropOverlay` (backdrop click / `Esc` dismiss) and 3 flat divider-separated sections (`HARDWARE PIN ROLE MAPPING`, `PORT FILTER`, `SYSTEM STARTUP`), enforcing at least one checked port filter.
+- `ConfirmDialog`: Frameless confirmation modal with `_BackdropOverlay` dimming the parent window and `ConfirmDialog.ask(...)` helper.
+- `CustomTitleBar`: Frameless header (`34px`) with drag-to-move and Close (`✕`) button only.
+- `split_step_status(line: str) -> tuple[str, str, str] | None`: Splits numbered step log lines (`[1/4]... [OK]`) into left HTML, badge text, and badge color.
+- `format_log_line(line: str, width_cols: int = 64) -> str`: Converts core log tags (`[OK]`, `[ERR]`, `[WARN]`, `[DONE]`, `[SUCCESS]`, `[RESET]`, `[FLASH]`, `[INFO]`, `[CANCEL]`, `[FAIL]`, `[ERROR]`, `[ACTION]`) into styled HTML lines.
 
 ### Styles & Tray (`src/gui/styles.py`, `src/gui/tray.py`)
-- `MAIN_WINDOW_STYLESHEET`, `PREFERENCES_DIALOG_STYLESHEET`, `CONFIRM_DIALOG_STYLESHEET`, `status_badge_style(state: str)`.
-- `make_tray_icon(state: str) -> QIcon` (`"active"`, `"inactive"`, `"default"`, `"none"`), `get_autostart_exec_command()`, `ensure_app_icon_saved()`, `write_autostart_entry()`.
+- `MAIN_WINDOW_STYLESHEET`, `DIALOG_BUTTONS_STYLESHEET`, `PREFERENCES_DIALOG_STYLESHEET`, `CONFIRM_DIALOG_STYLESHEET`, `DRIVER_PILL_STYLE`, `status_badge_style(state: str)`.
+- `make_tray_icon(state: str) -> QIcon` (`"active"`, `"inactive"`, `"default"`, `"none"`), `make_status_dot_icon(state: str) -> QIcon` (`"active"`, `"inactive"`, `"default"`, preserves colors in `QIcon.Mode.Disabled`), `get_autostart_exec_command(entry_script: str) -> str`, `ensure_app_icon_saved(...)`, `write_autostart_entry(...)`.

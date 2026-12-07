@@ -56,7 +56,7 @@ sudo apt-get install -y linux-headers-"$(uname -r)" build-essential dkms
 ## 3. Port Locked by Another Process (`rmmod` / Patch / Restore Blocked)
 
 ### Symptoms
-- GUI displays a warning banner and disables **Patch Driver** / **Restore** when a port is busy.
+- GUI displays the `Port in use` warning banner and disables **Patch Driver** / **Restore** when a port is busy.
 - `uart_kernel_patch.sh` fails to unload the kernel module during `unload_module_safely()`.
 
 ### Possible Causes
@@ -70,21 +70,21 @@ ps -p "$(fuser /dev/ttyUSB0 2>/dev/null | awk '{print $1}')" -o pid,comm
 ```
 
 ### Solution
-- Close the application using the serial port, click **Scan Ports** (`F5`), and retry **Patch Driver** or **Restore**.
+- Close the application using the serial port, click the refresh button (**↻**) or press **F5**, and retry **Patch Driver** or **Restore**.
 
 ---
 
 ## 4. Target Serial Port Does Not Appear in Dropdown
 
 ### Symptoms
-- Device is plugged in, but **Connected Serial Port** shows no device or omits `/dev/ttyACM*` / `/dev/ttyS*`.
+- Device is plugged in, but the port dropdown shows no device (`NO DEVICE`) or omits `/dev/ttyACM*` / `/dev/ttyS*`.
 
 ### Possible Causes
 - **Port Filter** in **Settings** (`Ctrl+,`) disables `ACM (ttyACM*)` or `Serial (ttyS*)` by default (`usb: True, acm: False, serial: False` in `DEFAULT_CONFIG`).
 - For `/dev/ttyS*`, `_has_real_serial_hardware()` hides virtual/unbound kernel TTY nodes whose `/sys/class/tty/<port>/device/driver` does not exist or whose `type` is `0`.
 
 ### Diagnosis
-1. Open **⚙ Settings** (`Ctrl+,`) → **Port Filter** and verify which checkboxes are checked.
+1. Open **Settings** (`Ctrl+,`) → **Port Filter** and verify which checkboxes are checked.
 2. Inspect `/dev` and sysfs:
    ```bash
    ls -l /dev/ttyUSB* /dev/ttyACM* 2>/dev/null
@@ -123,7 +123,7 @@ cat /sys/module/<driver>/parameters/disable_dtr_rts
   ```bash
   sudo usermod -aG dialout "$USER"
   ```
-- Open **⚙ Settings** (`Ctrl+,`) → **Pin Mapping** and verify which line (`DTR` or `RTS`) is mapped to `Reset` vs `Boot`.
+- Open **Settings** (`Ctrl+,`) → **Hardware Pin Role Mapping** and verify which line (`DTR Line:` or `RTS Line:`) is mapped to `Reset` vs `Boot`.
 
 ---
 
@@ -161,3 +161,34 @@ sudo apt-get install -y --no-install-recommends \
   libxcb-icccm4 libxcb-keysyms1 libxcb-shape0
 ```
 For headless test runs, set `QT_QPA_PLATFORM=offscreen` (handled automatically by `scripts/verify.sh`).
+
+---
+
+## 8. Local Verification Gate (`compileall` PermissionError or Non-Root Core Test Failure)
+
+### Symptoms
+- `./scripts/verify.sh` fails at `[2/4] Compiling Python modules (compileall)` with `PermissionError: [Errno 13] Permission denied: 'tests/__pycache__/...'`.
+- Running `tests/test_core_lifecycle.py::test_sandbox_toggle_and_modprobe_persistence` as a non-root user fails with exit code `1` from `uart_kernel_patch.sh toggle`.
+
+### Possible Causes
+- A previous `sudo` or Docker container run created `tests/__pycache__` owned by `root:root`.
+- `uart_kernel_patch.sh toggle` enforces `[ "$(id -u)" -ne 0 ]` inside `main()`, so `test_sandbox_toggle_and_modprobe_persistence` requires root UID even when `LSP_ROOT_PREFIX` is set.
+
+### Diagnosis
+Check ownership of `tests/__pycache__`:
+```bash
+ls -ld tests/__pycache__
+```
+
+### Solution
+- Remove the root-owned cache directory so `scripts/verify.sh` can write `.pyc` files cleanly:
+  ```bash
+  sudo rm -rf tests/__pycache__
+  ```
+- Or run the GUI/unit pytest suites read-only without writing bytecode or pytest cache:
+  ```bash
+  PYTHONDONTWRITEBYTECODE=1 QT_QPA_PLATFORM=offscreen .venv/bin/pytest -p no:cacheprovider \
+    tests/test_gui_qtest.py tests/test_gui_state_machine.py tests/test_tray_and_workers.py \
+    tests/test_scanner.py tests/test_patch_driver.py -v
+  ```
+- Run `test_sandbox_toggle_and_modprobe_persistence` in a root/Docker test environment where `id -u == 0`.

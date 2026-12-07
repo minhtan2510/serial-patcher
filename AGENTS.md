@@ -11,7 +11,7 @@ For detailed developer documentation, see:
 
 ## 1. Project Purpose & Scope
 
-The **Serial Patcher** (`v2.0`) repository provides a kernel-level solution to prevent Ubuntu/Debian Linux and userspace applications from asserting `DTR`/`RTS` (pulling them LOW / 0V) when opening serial ports. This prevents connected hardware (such as Gremsy gimbals, STM32, ESP32, and Arduino boards) from experiencing unwanted resets triggered through hardware `RESET`/`NRST` lines.
+The **Serial Patcher** (`v2.1`) repository provides a kernel-level solution to prevent Ubuntu/Debian Linux and userspace applications from asserting `DTR`/`RTS` (pulling them LOW / 0V) when opening serial ports. This prevents connected hardware (such as Gremsy gimbals, STM32, ESP32, and Arduino boards) from experiencing unwanted resets triggered through hardware `RESET`/`NRST` lines.
 
 ---
 
@@ -46,12 +46,12 @@ LinuxUART/
         ├── main.py              # Entry point, single-instance IPC, internal CLI helpers
         ├── gui.py               # Backwards-compatible entry wrapper
         ├── app.py               # Unified 2-card UI & state machine (UARTShieldApp)
-        ├── widgets.py           # AnimatedToggle, PortComboBox, SettingCheckBox, PreferencesDialog, ConfirmDialog, CustomTitleBar
+        ├── widgets.py           # SmoothButton, paint_rounded_surface, AnimatedToggle, PortComboBox, SettingCheckBox, PreferencesDialog, ConfirmDialog, CustomTitleBar
         ├── scanner.py           # Pure sysfs/udev scanner & Netlink uevent parser
         ├── workers.py           # CommandWorker, BatchCommandWorker, ResetWorker, UdevHotplugMonitor
-        ├── tray.py              # HiDPI tray icon renderer & autostart manager
+        ├── tray.py              # HiDPI tray & status dot icon renderer + autostart manager
         ├── styles.py            # Unified Light Mode QSS & status badge helpers
-        └── constants.py         # App metadata (v2.0), paths & config persistence
+        └── constants.py         # App metadata (v2.1), paths & config persistence
 ```
 
 ### Critical Invariance Rules
@@ -76,7 +76,7 @@ LinuxUART/
 ### Code Style
 - **C/C++**: BSD/Allman style formatting (opening brace `{` on its own line for functions, control structures, and blocks).
 - **Python**: Clean PEP 8 style, type hints where helpful, and Doxygen-style docstrings for new/modified public functions and classes.
-- **GUI Framework & Styling**: **PyQt6** (`Fusion` style) with a **Unified Light Mode** palette (`src/gui/styles.py`), frameless 2-card fixed window (`500x600`, `FramelessWindowHint` + `WA_TranslucentBackground`, Minimize & Close only), custom `ConfirmDialog`, and high-contrast Light Mode text/borders (`#334155`, `#0f172a`, `#cbd5e1`).
+- **GUI Framework & Styling**: **PyQt6** (`Fusion` style) with a **Unified Light Mode** palette (`src/gui/styles.py`), frameless 2-card fixed window (`580x540`, `FramelessWindowHint` + `WA_TranslucentBackground`, Close `✕` button only), custom frameless modals (`PreferencesDialog` and `ConfirmDialog` with `_BackdropOverlay`), anti-aliased `QPainter` controls (`SmoothButton`, `PortComboBox` with Slate hover/focus palette), and high-contrast Light Mode text/borders (`#334155`, `#0f172a`, `#cbd5e1`).
 
 ---
 
@@ -124,5 +124,6 @@ sudo ./src/core/uart_kernel_patch.sh restore cp210x -y
    - `rmmod` fails if a serial port is open in userspace. `unload_module_safely()` in `uart_kernel_patch.sh` unbinds USB interfaces prior to unloading, and `scanner.check_port_lock()` warns in the GUI if `fuser` detects an active lock.
 3. **Settings & Port Filter Guard**:
    - `PreferencesDialog` enforces at least one checked port filter (`USB`, `ACM`, `Serial`): when only one filter remains checked, it is disabled/dimmed (`setEnabled(False)`) and `PreferencesDialog._on_filter_toggled()` also guards against programmatic unchecking.
-4. **QGroupBox Typography in Fusion QSS**:
-   - In `PREFERENCES_DIALOG_STYLESHEET` (`src/gui/styles.py`), keep `font-weight: bold;` on `QGroupBox` while explicitly setting `font-weight: normal;` on child selectors (`QGroupBox QCheckBox`, `QGroupBox QLabel`, `QGroupBox QComboBox`) so only section titles render bold.
+4. **Anti-Aliased `QPainter` Controls & Transparent QSS Slots**:
+   - `SmoothButton` and `PortComboBox` (`src/gui/widgets.py`) paint rounded surfaces and borders directly in `paintEvent()` via `paint_rounded_surface()` with subpixel inset, ending the background `QPainter` (`painter.end()`) before calling `super().paintEvent(event)`.
+   - In `src/gui/styles.py`, keep `background-color: transparent; border: 1px solid transparent; outline: none;` on `QComboBox` and `SmoothButton` selectors (rather than `border: none;` on bordered controls) so padding/sizeHint remain unchanged while Qt6 QSS does not overdraw aliased borders or dotted focus outlines.

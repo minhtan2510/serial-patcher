@@ -1,12 +1,12 @@
 # Project Memory & Architecture Context
 
 ## 1. Project Overview & Core Stack
-* **Repository:** `LinuxUART` — **Linux Serial Patcher** (Linux USB-UART DTR/RTS Reset Shield).
+* **Repository:** `LinuxUART` — **Serial Patcher** (`v2.1`, Linux USB-UART DTR/RTS Reset Shield).
 * **Core Problem:** Linux kernel and userspace serial libraries (PySerial, QtSerialPort, Gimbal GUIs) automatically assert `DTR`/`RTS` (driving them LOW / 0V) on connect. On gimbals (Gremsy) and microcontrollers (STM32, ESP32, Arduino), `DTR` is hardwired to the MCU hardware `NRST`/`RESET` line, causing continuous resets upon connection.
 * **Architecture:**
-  - **Entry Points:** Standalone executable [`Linux_Serial_Patcher`](file:///home/minhtan/Desktop/Script/LinuxUART/Linux_Serial_Patcher) in root for end-users, or developer launcher [`scripts/run.sh`](file:///home/minhtan/Desktop/Script/LinuxUART/scripts/run.sh).
+  - **Entry Points:** Standalone executable [`Serial_Patcher`](file:///home/minhtan/Desktop/Script/LinuxUART/Serial_Patcher) in root for end-users, or developer launcher [`scripts/run.sh`](file:///home/minhtan/Desktop/Script/LinuxUART/scripts/run.sh) (invoking [`src/gui/main.py`](file:///home/minhtan/Desktop/Script/LinuxUART/src/gui/main.py)).
   - **Core Layer ([`src/core/`](file:///home/minhtan/Desktop/Script/LinuxUART/src/core)):** Out-of-tree kernel driver deep-patching engine ([`patch_driver.py`](file:///home/minhtan/Desktop/Script/LinuxUART/src/core/patch_driver.py), [`uart_kernel_patch.sh`](file:///home/minhtan/Desktop/Script/LinuxUART/src/core/uart_kernel_patch.sh)).
-  - **GUI Layer ([`src/gui/`](file:///home/minhtan/Desktop/Script/LinuxUART/src/gui)):** Modern PyQt6 control panel & system tray companion ([`gui.py`](file:///home/minhtan/Desktop/Script/LinuxUART/src/gui/gui.py)).
+  - **GUI Layer ([`src/gui/`](file:///home/minhtan/Desktop/Script/LinuxUART/src/gui)):** Modular PyQt6 control panel & system tray companion ([`app.py`](file:///home/minhtan/Desktop/Script/LinuxUART/src/gui/app.py), [`widgets.py`](file:///home/minhtan/Desktop/Script/LinuxUART/src/gui/widgets.py), [`scanner.py`](file:///home/minhtan/Desktop/Script/LinuxUART/src/gui/scanner.py), [`workers.py`](file:///home/minhtan/Desktop/Script/LinuxUART/src/gui/workers.py), [`tray.py`](file:///home/minhtan/Desktop/Script/LinuxUART/src/gui/tray.py), [`styles.py`](file:///home/minhtan/Desktop/Script/LinuxUART/src/gui/styles.py), [`constants.py`](file:///home/minhtan/Desktop/Script/LinuxUART/src/gui/constants.py)).
 
 ---
 
@@ -335,6 +335,31 @@
   - Udev rule: `/etc/udev/rules.d/99-linux-serial-patcher.rules`.
 * **Consequences:** Accurate technical alignment with Linux serial subsystem naming conventions, eliminated ambiguity regarding hardware UART vs USB-serial bridges.
 
+### [2026-12-03..07] ADR-29: Modular `v2.0`/`v2.1` PyQt6 Architecture, `updates/serial-patcher/` Isolation, Port Filter & Direct Sysfs Toggle
+* **Context:** As the codebase grew beyond a single `gui.py` script, maintainability, automated CI testing, and clean branding (`Serial Patcher`) required modular separation, hardware-backed serial filtering, and frictionless runtime toggling.
+* **Decision:**
+  1. **Modular GUI & Packaging (`v2.0` -> `v2.1`):** Split the GUI into `src/gui/` (`main.py`, `app.py`, `widgets.py`, `scanner.py`, `workers.py`, `tray.py`, `styles.py`, `constants.py`) with `gui.py` kept as a backwards-compatible wrapper, `Serial_Patcher` as the standalone ELF binary, Ubuntu 22.04 GLIBC 2.35 Docker build (`Dockerfile.build`, `scripts/build_docker.sh`), and automated `scripts/verify.sh` + GitHub Actions CI.
+  2. **Driver Override Isolation:** Install patched modules into `/lib/modules/$(uname -r)/updates/serial-patcher/` alongside DKMS auto-rebuild and `/etc/modprobe.d/serial-patcher-<mod>.conf`.
+  3. **UI Streamlining & Port Filter:** Fixed `580x540` frameless 2-card Light Mode window (`CustomTitleBar` with Close `✕` button only), `PATCH ACTIVE` / `PATCH INACTIVE` / `SYSTEM DEFAULT` / `NO DEVICE` status badges, `ACTIVITY LOG` header (`Copy` with transient `Copied` state, `Clear`), `Port Filter` (`USB`, `ACM`, `Serial` with last-checked lock guard), and automatic `.venv`/`venv` activation across `build.sh`, `verify.sh`, and `run.sh`.
+  4. **Direct Sysfs Toggle Fast-Path:** Restored direct Python write to `/sys/module/<driver>/parameters/disable_dtr_rts` on toggle (`<1 ms`) with `CommandWorker` (`pkexec`) fallback on `PermissionError`/`OSError`.
+* **Consequences:** Clean module boundaries, automated QTest/pytest coverage (`>= 65%` gate), and instant passwordless toggling whenever udev `0666` permissions are active.
+
+### [2026-12-07] ADR-30: 2-Line System Tray Status Header, Soft Halo Ring Icon & `Switch Port` Submenu
+* **Context:** Single-line tray status text with emoji glyphs looked cramped and rendered washed-out when the informational menu row was disabled (`setEnabled(False)`), and multi-adapter users needed a quick way to switch active ports from the tray.
+* **Decision:**
+  - Split tray status into two disabled rows (`tray_act_device` showing `/dev/ttyUSBx` without an icon; `tray_act_status` showing `<Driver> · <STATUS>` formatted via `_format_driver_name()` with a `16x16` HiDPI Soft Halo Ring icon from `make_status_dot_icon()`).
+  - Registered `icon.addPixmap(pixmap, QIcon.Mode.Disabled)` in `make_status_dot_icon()` so status dot colors stay crisp on disabled menu actions.
+  - Hid `tray_act_status` when no device is connected (`No Device Connected` stays clean without an icon), and added a checkable `Switch Port` submenu (`<port> (<Driver>) · <STATUS>`, hidden when `<= 1` device) without item icons so Qt/GNOME radio indicators remain intact.
+* **Consequences:** Clear visual hierarchy in the tray menu across single-device, multi-device, and disconnected states.
+
+### [2026-12-07] ADR-31: Unified Frameless Modal `PreferencesDialog` & Subpixel Anti-Aliased `QPainter` Slate Controls
+* **Context:** `PreferencesDialog` still used OS-native window borders and `QGroupBox` frames, inconsistent with `ConfirmDialog` and the main window. Meanwhile, Qt6's stylesheet engine rendered `border: 1px solid; border-radius: 8px;` on `QComboBox` and buttons with corner aliasing—most visibly on high-contrast hover borders.
+* **Decision:**
+  - Converted `PreferencesDialog` into a frameless rounded modal (`#preferences_card`, `460px` card width) with `_BackdropOverlay` (backdrop click / `Esc` dismiss), flat `#e2e8f0` dividers separating `HARDWARE PIN ROLE MAPPING`, `PORT FILTER`, and `SYSTEM STARTUP`, and shared `DIALOG_BUTTONS_STYLESHEET`.
+  - Added `paint_rounded_surface()` and `SmoothButton(QPushButton)` in `src/gui/widgets.py`, and upgraded `PortComboBox.paintEvent()` to draw subpixel-inset anti-aliased rounded surfaces/borders directly via `QPainter` over transparent QSS borders (`border: 1px solid transparent; outline: none;`).
+  - Standardized all bordered controls and hover/focus states on a unified neutral Slate palette (`#f1f5f9` hover fill, `#94a3b8` `1.0px` hover/focus border) matching `Restore`.
+* **Consequences:** Crisp, artifact-free rounded corners across all controls and complete visual parity between the main window, `PreferencesDialog`, and `ConfirmDialog`.
+
 ---
 
 ## 3. Known Gotchas & Constraints
@@ -353,8 +378,8 @@
 ## 4. Current Roadmap & Active Milestones
 * [x] Core 5-layer deep patch for `cp210x` verified on hardware.
 * [x] Safe unbind and automatic restore verified.
-* [x] Ultra-compact minimalist GUI implemented with Tkinter (zero external dependencies).
-* [x] Project reorganized with single root executable (`./run.sh`).
-* [x] Typography upgraded to Google Sans + SF Mono.
-* [ ] Support testing for additional USB-UART bridges (`ch341`, `ftdi_sio`, `pl2303`).
+* [x] Modular PyQt6 Light Mode GUI (`v2.1`) with system tray, `Port Filter`, `PreferencesDialog` & `ConfirmDialog` modals, and anti-aliased `SmoothButton`/`PortComboBox` controls.
+* [x] Standalone `Serial_Patcher` PyInstaller binary + Ubuntu 22.04 GLIBC 2.35 Docker build & release packaging scripts.
+* [x] Automated pytest + QTest offscreen suite (`>= 65%` coverage gate) and GitHub Actions CI workflow.
+* [ ] Hardware-in-the-loop verification across all remaining USB-UART bridges (`ch341`, `ftdi_sio`, `pl2303`, `cdc_acm`).
 

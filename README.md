@@ -9,14 +9,14 @@
 
 When opening a serial port on Linux, the kernel and userspace libraries (PySerial, QtSerialPort, ROS, gimbal tools) automatically assert **DTR/RTS** lines (pulling them LOW / 0V). On microcontrollers (STM32, ESP32, Arduino) and drone gimbals (Gremsy), `DTR` is hardwired to the hardware `RESET`/`NRST` pin, triggering continuous device reboots upon connect.
 
-**Serial Patcher** (`v2.0`) solves this at the kernel level by applying an out-of-tree **Deep Patch** to Linux serial drivers (installed cleanly into `updates/serial-patcher/` with DKMS auto-rebuild and `/etc/modprobe.d/` reboot persistence). It exposes a live runtime parameter (`disable_dtr_rts`) under `/sys/module/<driver>/parameters/`, allowing you to lock reset pins HIGH (3.3V) with 1 click without reconnecting USB or recompiling.
+**Serial Patcher** (`v2.1`) solves this at the kernel level by applying an out-of-tree **Deep Patch** to Linux serial drivers (installed cleanly into `updates/serial-patcher/` with DKMS auto-rebuild and `/etc/modprobe.d/` reboot persistence). It exposes a live runtime parameter (`disable_dtr_rts`) under `/sys/module/<driver>/parameters/`, allowing you to lock reset pins HIGH (3.3V) with 1 click without reconnecting USB or recompiling.
 
 ---
 
 ## Highlights
 
 - **Standalone Single Binary**: Self-contained ELF executable (`Serial_Patcher`). Zero setup required — runs on Ubuntu 22.04 / 24.04 and Debian 12 without pre-installed Python or PyQt6.
-- **System Tray Companion**: Minimizes silently to system tray. Features right-click quick toggle (**Block Reset Pins**) and HiDPI status glyphs (`✓` Active, `—` Inactive).
+- **System Tray Companion**: Minimizes silently to system tray. Features a 2-line device/status header with Soft Halo Ring color dots, a **Switch Port** submenu for multi-device setups, and instant **Block Reset Pin** toggling via direct sysfs write (`<1ms`, with `pkexec` fallback).
 - **DKMS & Reboot Persistence**: Automatically rebuilds patched modules on kernel updates via DKMS and persists `disable_dtr_rts` state across reboots via `/etc/modprobe.d/`.
 - **Ultra-Low Overhead**: 0 subprocess spawns in background, 0.00% idle CPU utilization, and sub-millisecond hardware scans via pure Linux sysfs/udev cache.
 - **Live On/Off Toggle**: Switch between **Protected Mode** (DTR held HIGH) and **Flash/Bootloader Mode** (DTR asserts normally) instantly.
@@ -82,7 +82,7 @@ LinuxUART/
 │   ├── ARCHITECTURE.md       # System design, layers, runtime & build flows
 │   ├── API.md                # CLI, Python module & widget API reference
 │   └── TROUBLESHOOTING.md    # Diagnostics & verified solutions
-├── scripts/                  # Development, verification & build automation
+├── scripts/                  # Development, verification & build automation (auto-activates .venv/venv)
 │   ├── run.sh                # Launch GUI from Python source
 │   ├── verify.sh             # Strict verification gate (syntax, pytest, QTest, coverage)
 │   ├── build.sh              # Package into standalone ELF binary via PyInstaller
@@ -95,13 +95,13 @@ LinuxUART/
     └── gui/                  # Modular PyQt6 control panel & tray companion
         ├── main.py           # Entry point, IPC, internal CLI helpers
         ├── gui.py            # Backwards-compatible entry wrapper
-        ├── app.py            # Unified 2-card UI & state machine
-        ├── widgets.py        # AnimatedToggle, PortComboBox, SettingCheckBox, PreferencesDialog, ConfirmDialog
+        ├── app.py            # Unified 2-card UI & state machine (`580x540`)
+        ├── widgets.py        # SmoothButton, AnimatedToggle, PortComboBox, SettingCheckBox, PreferencesDialog, ConfirmDialog, CustomTitleBar
         ├── scanner.py        # Pure sysfs/udev scanner & netlink parser
         ├── workers.py        # CommandWorker, BatchCommandWorker, ResetWorker, UdevHotplugMonitor
-        ├── tray.py           # HiDPI tray icon renderer & autostart manager
+        ├── tray.py           # HiDPI tray & status dot icon renderer + autostart manager
         ├── styles.py         # Unified Light Mode QSS & status badge helpers
-        └── constants.py      # App metadata (v2.0), paths & config persistence
+        └── constants.py      # App metadata (v2.1), paths & config persistence
 ```
 
 ---

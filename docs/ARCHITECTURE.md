@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the architecture, module boundaries, runtime flows, and build/verification pipeline of **Serial Patcher (`v2.0`)**.
+This document describes the architecture, module boundaries, runtime flows, and build/verification pipeline of **Serial Patcher (`v2.1`)**.
 
 ---
 
@@ -30,7 +30,8 @@ flowchart TD
     IPC --> UI
     UI --> SCAN
     UI --> WORK
-    WORK -->|patch / restore / toggle| PKEXEC
+    UI -->|direct sysfs write fast-path| KERN
+    WORK -->|patch / restore / toggle fallback| PKEXEC
     WORK -->|ResetWorker ioctl| KERN
     WORK -->|UdevHotplugMonitor netlink| KERN
     PKEXEC --> CORE
@@ -44,11 +45,11 @@ flowchart TD
 | Layer | Files | Responsibility |
 | :--- | :--- | :--- |
 | **Entry & IPC** | `src/gui/main.py`, `src/gui/gui.py` | Handles internal CLI helpers (`--internal-fetch`, `--internal-patch`), enforces single-instance GUI via `QLocalServer`/`QLocalSocket`, and launches `UARTShieldApp`. `gui.py` is a backwards-compatible entry wrapper. |
-| **UI & State Machine** | `src/gui/app.py`, `src/gui/widgets.py`, `src/gui/styles.py` | Implements the frameless 2-card Light Mode UI, device/patch state machine (`no_device`, `stock`, `inactive`, `active`, `operating`), custom widgets (`AnimatedToggle`, `PortComboBox`, `SettingCheckBox`, `PreferencesDialog`, `ConfirmDialog`, `CustomTitleBar`), and log semantic formatting. |
+| **UI & State Machine** | `src/gui/app.py`, `src/gui/widgets.py`, `src/gui/styles.py` | Implements the fixed `580x540` frameless 2-card Light Mode UI, device/patch state machine (`no_device`, `stock`, `inactive`, `active`, `operating`), custom widgets (`SmoothButton`, `paint_rounded_surface`, `AnimatedToggle`, `PortComboBox`, `PortItemDelegate`, `SettingCheckBox`, `PreferencesDialog`, `ConfirmDialog`, `CustomTitleBar`), `ACTIVITY LOG` header (`Copy` with transient `Copied` state, `Clear`), and log semantic formatting (`split_step_status`, `format_log_line`). |
 | **Hardware Discovery** | `src/gui/scanner.py` | Scans `/dev/ttyUSB*`, `/dev/ttyACM*`, and hardware-backed `/dev/ttyS*` ports, reads `/sys/class/tty` and `/run/udev/data`, checks `disable_dtr_rts` sysfs parameter state, checks `updates/serial-patcher/` overrides, detects port locks via `fuser`, and parses Netlink uevents. |
 | **Async Workers** | `src/gui/workers.py` | Runs `pkexec` commands off the UI thread (`CommandWorker`, `BatchCommandWorker`), executes hardware reset pulses (`ResetWorker`), and listens to `NETLINK_KOBJECT_UEVENT` (`UdevHotplugMonitor`). |
-| **Tray & Autostart** | `src/gui/tray.py` | Renders HiDPI tray icons (`make_tray_icon`) with status pips and manages `~/.config/autostart/serial-patcher.desktop`. |
-| **Config & Paths** | `src/gui/constants.py` | Defines metadata (`APP_VERSION = "v2.0"`), resolves `CORE_SCRIPT` for source and PyInstaller (`sys._MEIPASS`) execution, loads/saves `~/.config/serial-patcher/config.json`, and calls `malloc_trim(0)`. |
+| **Tray & Autostart** | `src/gui/tray.py` | Renders HiDPI tray icons (`make_tray_icon`) with status pips, renders Soft Halo Ring menu status dots (`make_status_dot_icon` preserving color vibrancy in `QIcon.Mode.Disabled`), builds the 2-line device/status header and `Switch Port` submenu when multiple devices are connected, and manages `~/.config/autostart/serial-patcher.desktop`. |
+| **Config & Paths** | `src/gui/constants.py` | Defines metadata (`APP_VERSION = "v2.1"`), resolves `CORE_SCRIPT` for source and PyInstaller (`sys._MEIPASS`) execution, loads/saves `~/.config/serial-patcher/config.json`, and calls `malloc_trim(0)`. |
 | **Kernel Core** | `src/core/uart_kernel_patch.sh`, `src/core/patch_driver.py` | Resolves kernel source (bundled snapshots, `apt-get source`, or `git.kernel.org`), applies driver patches, builds `.ko`, unbinds/rebinds USB interfaces safely, installs DKMS + modprobe/udev persistence, and toggles `/sys/module/<driver>/parameters/disable_dtr_rts`. |
 
 ---
@@ -109,9 +110,16 @@ sequenceDiagram
    - `ttyUSB*`: included when `port_filters["usb"]` is `True` (default `True`).
    - `ttyACM*`: included when `port_filters["acm"]` is `True` (default `False`).
    - `ttyS<N>`: included when `port_filters["serial"]` is `True` (default `False`) **and** `_has_real_serial_hardware()` confirms `/sys/class/tty/<port>/device/driver` exists and `/sys/class/tty/<port>/type != "0"`.
-4. `PreferencesDialog` enforces that at least one filter checkbox remains enabled: when only 1 filter is checked, it disables that checkbox (`setEnabled(False)`, dimmed state, `ArrowCursor`, and tooltip `"At least one port filter must remain enabled"`).
+4. `PreferencesDialog` is a frameless modal rounded card (`#preferences_card`, `460px` card width) with a dimmed `_BackdropOverlay` and three flat divider-separated sections (`HARDWARE PIN ROLE MAPPING`, `PORT FILTER`, `SYSTEM STARTUP`). It enforces that at least one filter checkbox remains enabled: when only 1 filter is checked, it disables that checkbox (`setEnabled(False)`, dimmed state, `ArrowCursor`, and tooltip `"At least one port filter must remain enabled"`).
 
-### 4.3 Hardware Reset Sequence (`ResetWorker`)
+### 4.3 Live Shield Toggle (Direct Sysfs Fast-Path & `pkexec` Fallback)
+
+When the user toggles the main `AnimatedToggle` switch (`Space` or click) or the tray **Block Reset Pin** action, `_on_switch_toggled()` in `src/gui/app.py`:
+1. Attempts a direct Python file write (`"Y"` or `"N"`) to `/sys/module/<driver>/parameters/disable_dtr_rts` first (`<1 ms`, zero password prompts when the `0666` udev rule installed by `uart_kernel_patch.sh` is active).
+2. Re-reads `read_driver_shield_state(driver)` and updates the UI badges, switch, and tray state immediately on success.
+3. On `PermissionError` or `OSError`, falls back to `CommandWorker` invoking `pkexec env ... uart_kernel_patch.sh toggle <driver> <1|0>` asynchronously.
+
+### 4.4 Hardware Reset Sequence (`ResetWorker`)
 
 When the user triggers **Reset Device** (button, tray action, or `Ctrl+T`), `ResetWorker`:
 1. Reads `dtr_role` and `rts_role` from user config (`DEFAULT_CONFIG`: `dtr_role="Reset"`, `rts_role="Boot"`).
@@ -125,9 +133,9 @@ When the user triggers **Reset Device** (button, tray action, or `Ctrl+T`), `Res
 
 | Script / File | Purpose |
 | :--- | :--- |
-| `scripts/run.sh` | Launches `python3 src/gui/main.py "$@"`. |
-| `scripts/verify.sh` | Runs `bash -n`, `python3 -m compileall`, `pytest tests/ -v` under `QT_QPA_PLATFORM=offscreen` (with `--cov=src/core --cov=src/gui --cov-fail-under=65` if `pytest-cov` is installed), and optionally (`--build`) builds and smoke-tests `Serial_Patcher`. |
-| `scripts/build.sh` | Packages `src/gui/main.py` via PyInstaller (`--onefile --windowed`) bundling `src/core/uart_kernel_patch.sh`, `src/core/patch_driver.py`, and optional `src/core/bundled_drivers/` into `./Serial_Patcher`. |
+| `scripts/run.sh` | Automatically activates local `.venv`/`venv` if present and launches `python3 src/gui/main.py "$@"`. |
+| `scripts/verify.sh` | Automatically activates local `.venv`/`venv` if present, runs `bash -n`, `python3 -m compileall`, `pytest tests/ -v` under `QT_QPA_PLATFORM=offscreen` (with `--cov=src/core --cov=src/gui --cov-fail-under=65` if `pytest-cov` is installed), and optionally (`--build`) builds and smoke-tests `Serial_Patcher`. |
+| `scripts/build.sh` | Automatically activates local `.venv`/`venv` if present and packages `src/gui/main.py` via PyInstaller (`--onefile --windowed`) bundling `src/core/uart_kernel_patch.sh`, `src/core/patch_driver.py`, and optional `src/core/bundled_drivers/` into `./Serial_Patcher`. |
 | `scripts/build_docker.sh` | Builds `Dockerfile.build` (`ubuntu:22.04`, GLIBC 2.35), fetches bundled driver snapshots if missing, compiles `./Serial_Patcher`, and packages release archives. |
 | `scripts/fetch_kernel_sources.sh` | Downloads and patch-verifies upstream driver sources (`5.15`, `6.1`, `6.6`, `6.8`, `6.12`, `7.0`) into `src/core/bundled_drivers/`. |
 | `scripts/package_release.sh` | Packages `./Serial_Patcher` and `USER_GUIDE.md` into `release/Serial-Patcher-<version>-linux-x86_64.{tar.gz,zip}` and generates `checksums-<version>.txt`. |
@@ -139,5 +147,6 @@ When the user triggers **Reset Device** (button, tray action, or `Ctrl+T`), `Res
 
 - **Privilege Separation (Verified)**: The GUI never runs as root; only `CommandWorker` / `BatchCommandWorker` (and `ResetWorker._write_param` fallback) invoke `pkexec`. Running PyQt6 GUI directly under `sudo` breaks X11/Wayland session access.
 - **Zero-Subprocess Steady-State Scanning (Verified)**: `scanner.py` reads `/dev`, `/sys/class/tty`, `/sys/module`, and `/run/udev/data` directly in Python, spawning external tools only for `fuser` lock checks or optional `udevadm` fallback.
-- **Fixed Frameless Window (Verified)**: `UARTShieldApp` uses `Qt.WindowType.FramelessWindowHint` + `WA_TranslucentBackground` with fixed geometry (`500x600`) and a custom title bar (`CustomTitleBar` with Minimize and Close buttons only).
+- **Fixed Frameless Window (Verified)**: `UARTShieldApp` uses `Qt.WindowType.FramelessWindowHint` + `WA_TranslucentBackground` with fixed geometry (`580x540`) and a custom title bar (`CustomTitleBar` with Close `✕` button only).
+- **Subpixel Anti-Aliased Vector Controls (Verified)**: `SmoothButton` and `PortComboBox` paint rounded surfaces and borders directly via `QPainter` (`paint_rounded_surface()` with subpixel inset) over transparent QSS borders (`border: 1px solid transparent; outline: none;`), eliminating Qt6 QSS rounded-corner aliasing and unifying hover/focus on a neutral Slate palette (`#f1f5f9` fill, `#94a3b8` `1.0px` border).
 - **Secure Boot Constraint (Verified)**: `check_secure_boot()` in `uart_kernel_patch.sh` blocks patching if `mokutil --sb-state` reports Secure Boot enabled, because unsigned out-of-tree `.ko` modules cannot be loaded by the kernel.

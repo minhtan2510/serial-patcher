@@ -17,29 +17,32 @@ Double-click `Serial_Patcher` or run in terminal:
 ## 2. Basic Usage
 
 ### Step 1: Block Resets (Patch)
-1. Select your port in **Connected Serial Port** (e.g. `/dev/ttyUSB0 (ftdi_sio)`).
-2. Click **Patch Driver** and enter your `sudo` password.
-3. Status becomes **`PROTECTED`** — resets are now blocked for all apps (and persisted across reboots).
+1. Select your port in the port dropdown (e.g. `/dev/ttyUSB0 (cp210x) — CP2102N`), or click **↻** (`F5`) to refresh.
+2. Click **Patch Driver (<driver>)** and enter your `sudo` password when prompted.
+3. Status becomes **`PATCH ACTIVE`** — resets are now blocked for all apps (and persisted across reboots).
 
 ### Step 2: Pause / Resume Protection
-- Use the toggle switch:
-  - **`PROTECTED`**: Reset suppression is ON.
+- Use the toggle switch (or press `Space`):
+  - **`PATCH ACTIVE`**: Reset suppression is ON.
   - **`PATCH INACTIVE`**: Default Linux behavior (turn this on when flashing firmware).
+  - *(Unpatched drivers show **`SYSTEM DEFAULT`**; when no matching ports are plugged in, **`NO DEVICE`** is shown.)*
 
 ### Step 3: Trigger Hardware Reset (Deliberate)
 - Click **Reset Device** (or right-click the System Tray icon → **Trigger Reset**) to send a manual reset pulse to the device.
 
 ### Step 4: Restore Original Driver
-- Click **Restore** to revert to the factory Linux kernel driver at any time.
+- Click **Restore Original Driver (<driver>)** (or **Restore**) to revert to the factory Linux kernel driver at any time.
 
 ---
 
-## 3. Settings (⚙)
+## 3. Settings
 
-Click **⚙ Settings** in the bottom-right corner (or press `Ctrl+,`) to configure:
-- **Pin Mapping**: Set which line triggers **Reset** vs **Boot** (`DTR` or `RTS`).
+Click **Settings** in the bottom-right corner (or press `Ctrl+,`) to configure:
+- **Hardware Pin Role Mapping**: Set which line triggers **Reset** vs **Boot** (`DTR Line:` or `RTS Line:`).
 - **Port Filter**: Choose which port types appear in the dropdown (`USB (ttyUSB*)`, `ACM (ttyACM*)`, `Serial (ttyS*)`). At least one filter must remain enabled (the last remaining checked option is locked).
-- **Startup**: Check **Start Minimized on Boot** to run silently in the system tray on login.
+- **System Startup**: Check **Start Minimized on Boot** to run silently in the system tray on login.
+
+*(Click outside the Settings card or press `Esc` to dismiss without saving.)*
 
 ### Keyboard Shortcuts
 - `Space`: Toggle reset protection
@@ -52,10 +55,16 @@ Click **⚙ Settings** in the bottom-right corner (or press `Ctrl+,`) to configu
 ## 4. System Tray
 
 Right-click the tray icon for quick controls:
-- **🟢 Green**: Protected (Active)
-- **🟠 Amber**: Protection Paused
-- **⚪ Gray**: Stock Driver
-- **Actions**: Open Control Panel, Trigger Reset, Quit.
+- **Open Control Panel**: Restore and focus the main window.
+- **Switch Port** *(shown when 2+ devices are connected)*: Select the active port and view each port's driver status.
+- **Port & Driver Status**: Shows the active port path and `<Driver> · <STATUS>` with a colored status dot:
+  - **Green dot**: `PATCH ACTIVE`
+  - **Amber dot**: `PATCH INACTIVE`
+  - **Slate dot**: `SYSTEM DEFAULT`
+  - *(When no device is plugged in, shows `No Device Connected`.)*
+- **Block Reset Pin**: Live checkable toggle matching the main switch.
+- **Trigger Reset**: Send a manual reset pulse to the active port.
+- **Quit**: Exit the application completely.
 
 ---
 
