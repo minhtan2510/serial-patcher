@@ -57,9 +57,21 @@ def test_qtest_log_copy_and_clear(active_app, qapp):
 
 
 def test_qtest_switch_mouse_click_and_space_shortcut(active_app, qapp, monkeypatch):
+    import builtins
+
     toggled_calls = []
     monkeypatch.setattr(active_app, "_run_core_command", lambda args, label: toggled_calls.append((args, label)))
     monkeypatch.setattr(app_mod.os.path, "isfile", lambda p: True)
+
+    real_open = builtins.open
+    target_path = "/sys/module/cp210x/parameters/disable_dtr_rts"
+
+    def fake_open_denied(path, mode="r", *args, **kwargs):
+        if path == target_path and "w" in mode:
+            raise PermissionError("mocked read-only sysfs")
+        return real_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", fake_open_denied)
 
     QTest.mouseClick(active_app.switch, Qt.MouseButton.LeftButton)
     qapp.processEvents()
@@ -327,7 +339,8 @@ def test_qtest_tray_menu_labels_and_quick_actions(active_app, monkeypatch):
     assert active_app.tray is not None
     assert active_app.tray_act_toggle.text() == "Block Reset Pin"
     assert active_app.tray_switch_action.isVisible() is False
-    assert not active_app.tray_act_device.icon().isNull()
+    assert active_app.tray_act_device.icon().isNull()
+    assert not active_app.tray_act_status.icon().isNull()
 
     # Single device: Switch Port remains hidden, labels use PATCH ACTIVE / INACTIVE / SYSTEM DEFAULT without emoji
     active_app.devices = [{"port": "/dev/ttyUSB0", "driver": "cp210x", "desc": "CP2102"}]
@@ -340,19 +353,27 @@ def test_qtest_tray_menu_labels_and_quick_actions(active_app, monkeypatch):
     active_app.current_param_exists = True
     active_app.current_protected = True
     active_app._update_tray()
-    assert active_app.tray_act_device.text() == "/dev/ttyUSB0 (cp210x) - PATCH ACTIVE"
-    assert not active_app.tray_act_device.icon().isNull()
+    assert active_app.tray_act_device.text() == "/dev/ttyUSB0"
+    assert active_app.tray_act_device.icon().isNull()
+    assert active_app.tray_act_status.isVisible() is True
+    assert active_app.tray_act_status.text() == "CP210x · PATCH ACTIVE"
+    assert not active_app.tray_act_status.icon().isNull()
+    assert "(CP210x) · PATCH ACTIVE" in active_app.tray.toolTip()
     assert active_app.tray_switch_action.isVisible() is False
 
     active_app.current_protected = False
     active_app._update_tray()
-    assert active_app.tray_act_device.text() == "/dev/ttyUSB0 (cp210x) - PATCH INACTIVE"
-    assert not active_app.tray_act_device.icon().isNull()
+    assert active_app.tray_act_device.text() == "/dev/ttyUSB0"
+    assert active_app.tray_act_status.text() == "CP210x · PATCH INACTIVE"
+    assert not active_app.tray_act_status.icon().isNull()
+    assert "(CP210x) · PATCH INACTIVE" in active_app.tray.toolTip()
 
     active_app.current_param_exists = False
     active_app._update_tray()
-    assert active_app.tray_act_device.text() == "/dev/ttyUSB0 (cp210x) - SYSTEM DEFAULT"
-    assert not active_app.tray_act_device.icon().isNull()
+    assert active_app.tray_act_device.text() == "/dev/ttyUSB0"
+    assert active_app.tray_act_status.text() == "CP210x · SYSTEM DEFAULT"
+    assert not active_app.tray_act_status.icon().isNull()
+    assert "(CP210x) · SYSTEM DEFAULT" in active_app.tray.toolTip()
     assert active_app.tray_switch_separator.isVisible() is False
 
     # Verify Switch Port and its separator sit above the status line, and Trigger Reset is separated
@@ -386,11 +407,21 @@ def test_qtest_tray_menu_labels_and_quick_actions(active_app, monkeypatch):
     assert active_app.tray_switch_separator.isVisible() is True
     switch_actions = active_app.tray_switch_menu.actions()
     assert [a.text() for a in switch_actions] == [
-        "/dev/ttyUSB0 (cp210x) - PATCH ACTIVE",
-        "/dev/ttyACM0 (cdc_acm) - SYSTEM DEFAULT",
+        "/dev/ttyUSB0 (CP210x) · PATCH ACTIVE",
+        "/dev/ttyACM0 (CDC_ACM) · SYSTEM DEFAULT",
     ]
     assert switch_actions[0].isChecked() is True
     assert switch_actions[1].isChecked() is False
 
     switch_actions[1].trigger()
     assert active_app.combo_ports.currentIndex() == 1
+
+    # No device connected: device line has no icon and status line is hidden
+    active_app.devices = []
+    active_app._update_tray()
+    assert active_app.tray_act_device.text() == "No Device Connected"
+    assert active_app.tray_act_device.icon().isNull()
+    assert active_app.tray_act_status.isVisible() is False
+    assert active_app.tray_act_status.icon().isNull()
+    assert active_app.tray_act_toggle.isEnabled() is False
+    assert active_app.tray_act_reset.isEnabled() is False

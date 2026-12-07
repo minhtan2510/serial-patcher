@@ -30,6 +30,16 @@ echo "======================================================================"
 echo " Serial Patcher v2.0 — Verification Gate"
 echo "======================================================================"
 
+# 0. Activate local virtual environment if present
+for VENV_ACTIVATE in "$ROOT_DIR/.venv/bin/activate" "$ROOT_DIR/venv/bin/activate"; do
+    if [ -f "$VENV_ACTIVATE" ]; then
+        # shellcheck disable=SC1090
+        source "$VENV_ACTIVATE"
+        echo "[*] Activated virtual environment: $(dirname "$(dirname "$VENV_ACTIVATE")")"
+        break
+    fi
+done
+
 echo "[1/4] Checking shell script syntax (bash -n)..."
 bash -n src/core/uart_kernel_patch.sh scripts/*.sh
 

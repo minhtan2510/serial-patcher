@@ -620,7 +620,7 @@ class UARTShieldApp(QWidget):
         driver = dev["driver"]
         port = dev["port"]
 
-        self.lbl_driver_pill.setText(driver.upper().replace("X", "x"))
+        self.lbl_driver_pill.setText(self._format_driver_name(driver))
         self.lbl_driver_pill.show()
 
         lock_pid, lock_name = self._check_port_lock(port)
@@ -686,7 +686,7 @@ class UARTShieldApp(QWidget):
         self.current_protected = False
         self.lbl_pill.setText("SYSTEM DEFAULT")
         self.lbl_pill.setStyleSheet(status_badge_style("stock"))
-        self.lbl_driver_pill.setText(driver.upper().replace("X", "x"))
+        self.lbl_driver_pill.setText(self._format_driver_name(driver))
         self.lbl_driver_pill.show()
         self.switch.setChecked(False, animated=False)
         self.switch.setEnabled(False)
@@ -789,7 +789,6 @@ class UARTShieldApp(QWidget):
             "active": make_status_dot_icon("active"),
             "inactive": make_status_dot_icon("inactive"),
             "default": make_status_dot_icon("default"),
-            "none": make_status_dot_icon("none"),
         }
 
         self.tray = QSystemTrayIcon(self)
@@ -812,6 +811,10 @@ class UARTShieldApp(QWidget):
 
         self.tray_act_device = self.tray_menu.addAction("No Device Connected")
         self.tray_act_device.setEnabled(False)
+
+        self.tray_act_status = self.tray_menu.addAction("")
+        self.tray_act_status.setEnabled(False)
+        self.tray_act_status.setVisible(False)
 
         self.tray_act_toggle = self.tray_menu.addAction("Block Reset Pin")
         self.tray_act_toggle.setCheckable(True)
@@ -872,41 +875,56 @@ class UARTShieldApp(QWidget):
                     status_text = "PATCH INACTIVE"
                 state_cache[driver] = status_text
 
-            act = self.tray_switch_menu.addAction(f"{dev['port']} ({driver}) - {status_text}")
+            driver_label = self._format_driver_name(driver)
+            act = self.tray_switch_menu.addAction(f"{dev['port']} ({driver_label}) · {status_text}")
             act.setCheckable(True)
             act.setChecked(idx == current_idx)
             act.triggered.connect(lambda _checked=False, target_idx=idx: self.combo_ports.setCurrentIndex(target_idx))
             group.addAction(act)
+
+    @staticmethod
+    def _format_driver_name(driver: str) -> str:
+        """
+        @brief Format kernel module driver name for UI display (e.g. cp210x -> CP210x).
+        @param driver Raw driver module name.
+        @return Formatted driver label.
+        """
+        return driver.upper().replace("X", "x")
 
     def _update_tray(self):
         if not hasattr(self, "tray") or self.tray is None:
             return
 
         driver = self._get_current_driver()
+        driver_label = self._format_driver_name(driver) if driver else ""
         port = self._get_current_port()
 
         if not self.devices:
             state = "none"
-            label = "No Device Connected"
+            port_label = "No Device Connected"
+            status_label = ""
             tooltip = f"{APP_NAME} - No device"
             toggle_checked = False
             toggle_enabled = False
         elif not self.current_param_exists:
             state = "default"
-            label = f"{port} ({driver}) - SYSTEM DEFAULT"
-            tooltip = f"{APP_NAME}\n{port} ({driver}) - SYSTEM DEFAULT (unpatched)"
+            port_label = port
+            status_label = f"{driver_label} · SYSTEM DEFAULT"
+            tooltip = f"{APP_NAME}\n{port} ({driver_label}) · SYSTEM DEFAULT (unpatched)"
             toggle_checked = False
             toggle_enabled = False
         elif self.current_protected:
             state = "active"
-            label = f"{port} ({driver}) - PATCH ACTIVE"
-            tooltip = f"{APP_NAME}\n{port} ({driver}) - PATCH ACTIVE (Resets blocked)"
+            port_label = port
+            status_label = f"{driver_label} · PATCH ACTIVE"
+            tooltip = f"{APP_NAME}\n{port} ({driver_label}) · PATCH ACTIVE (Resets blocked)"
             toggle_checked = True
             toggle_enabled = True
         else:
             state = "inactive"
-            label = f"{port} ({driver}) - PATCH INACTIVE"
-            tooltip = f"{APP_NAME}\n{port} ({driver}) - PATCH INACTIVE (DTR asserts on connect)"
+            port_label = port
+            status_label = f"{driver_label} · PATCH INACTIVE"
+            tooltip = f"{APP_NAME}\n{port} ({driver_label}) · PATCH INACTIVE (DTR asserts on connect)"
             toggle_checked = False
             toggle_enabled = True
 
@@ -918,14 +936,20 @@ class UARTShieldApp(QWidget):
             self.tray.setIcon(cached_icon)
             self._tray_last_state = state
 
-        status_icon = self._tray_status_icons.get(state)
-        if status_icon is None:
-            status_icon = make_status_dot_icon(state)
-            self._tray_status_icons[state] = status_icon
-
         self.tray.setToolTip(tooltip)
-        self.tray_act_device.setText(label)
-        self.tray_act_device.setIcon(status_icon)
+        self.tray_act_device.setText(port_label)
+        self.tray_act_device.setIcon(QIcon())
+        if status_label:
+            status_icon = self._tray_status_icons.get(state)
+            if status_icon is None:
+                status_icon = make_status_dot_icon(state)
+                self._tray_status_icons[state] = status_icon
+            self.tray_act_status.setText(status_label)
+            self.tray_act_status.setIcon(status_icon)
+            self.tray_act_status.setVisible(True)
+        else:
+            self.tray_act_status.setIcon(QIcon())
+            self.tray_act_status.setVisible(False)
         self.tray_act_toggle.setChecked(toggle_checked)
         self.tray_act_toggle.setEnabled(toggle_enabled and not self.is_operating)
         self.tray_act_reset.setEnabled(bool(port and self.devices and not self.is_operating))

@@ -11,6 +11,59 @@ from PyQt6.QtGui import QBrush, QColor, QIcon, QPainter, QPainterPath, QPen, QPi
 from constants import APP_ICON_DIR, APP_ICON_FILE, APP_NAME, AUTOSTART_DIR, AUTOSTART_FILE, BINARY_NAME
 
 
+def _draw_status_badge(painter: QPainter, center: QPointF, radius: float, state: str):
+    """
+    @brief Draw a consistent circular status badge (active/inactive/default).
+    @param painter Active QPainter instance.
+    @param center Center point of the badge.
+    @param radius Badge circle radius in logical pixels.
+    @param state State string: 'active', 'inactive', or 'default'.
+    """
+    if state == "active":
+        pip_fill = QColor("#10b981")
+        pip_border = QColor("#047857")
+    elif state == "inactive":
+        pip_fill = QColor("#f59e0b")
+        pip_border = QColor("#b45309")
+    else:
+        pip_fill = QColor("#94a3b8")
+        pip_border = QColor("#475569")
+
+    painter.setPen(QPen(pip_border, 1.0))
+    painter.setBrush(QBrush(pip_fill))
+    painter.drawEllipse(center, radius, radius)
+
+    stroke = max(1.1, radius * 0.30)
+    if state == "active":
+        r_check = radius * 0.48
+        checkmark = QPainterPath()
+        checkmark.moveTo(center.x() - r_check, center.y() - r_check * 0.05)
+        checkmark.lineTo(center.x() - r_check * 0.3, center.y() + r_check * 0.65)
+        checkmark.lineTo(center.x() + r_check, center.y() - r_check * 0.65)
+        painter.setPen(
+            QPen(
+                QColor("#ffffff"),
+                stroke,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+        )
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(checkmark)
+    elif state == "inactive":
+        r_dash = radius * 0.48
+        painter.setPen(QPen(QColor("#ffffff"), stroke, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawLine(
+            QPointF(center.x() - r_dash, center.y()),
+            QPointF(center.x() + r_dash, center.y()),
+        )
+    else:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor("#ffffff")))
+        painter.drawEllipse(center, radius * 0.30, radius * 0.30)
+
+
 def make_tray_icon(state: str) -> QIcon:
     """
     @brief Render a sleek HiDPI USB-UART adapter icon with real-time status pip.
@@ -61,44 +114,7 @@ def make_tray_icon(state: str) -> QIcon:
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QBrush(QColor("#0f172a")))
         painter.drawEllipse(pip_center, pip_radius + 1.2, pip_radius + 1.2)
-
-        if state == "active":
-            pip_fill = QColor("#10b981")
-            pip_border = QColor("#047857")
-        elif state == "inactive":
-            pip_fill = QColor("#f59e0b")
-            pip_border = QColor("#b45309")
-        else:
-            pip_fill = QColor("#94a3b8")
-            pip_border = QColor("#475569")
-
-        painter.setPen(QPen(pip_border, 1.0))
-        painter.setBrush(QBrush(pip_fill))
-        painter.drawEllipse(pip_center, pip_radius, pip_radius)
-
-        if state == "active":
-            checkmark = QPainterPath()
-            checkmark.moveTo(13.6, 15.4)
-            checkmark.lineTo(14.9, 16.8)
-            checkmark.lineTo(17.4, 14.2)
-            painter.setPen(
-                QPen(
-                    QColor("#ffffff"),
-                    1.2,
-                    Qt.PenStyle.SolidLine,
-                    Qt.PenCapStyle.RoundCap,
-                    Qt.PenJoinStyle.RoundJoin,
-                )
-            )
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPath(checkmark)
-        elif state == "inactive":
-            painter.setPen(QPen(QColor("#ffffff"), 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            painter.drawLine(QPointF(13.6, 15.5), QPointF(17.4, 15.5))
-        else:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QBrush(QColor("#ffffff")))
-            painter.drawEllipse(pip_center, 1.2, 1.2)
+        _draw_status_badge(painter, pip_center, pip_radius, state)
 
     painter.end()
     return QIcon(pixmap)
@@ -106,8 +122,8 @@ def make_tray_icon(state: str) -> QIcon:
 
 def make_status_dot_icon(state: str) -> QIcon:
     """
-    @brief Render a crisp HiDPI status dot icon for the system tray menu.
-    @param state State string: 'active', 'inactive', 'default', or 'none'.
+    @brief Render a crisp HiDPI Soft Halo Ring status icon for the system tray menu.
+    @param state State string: 'active', 'inactive', or 'default'.
     @return QIcon instance representing the current port/driver status.
     """
     scale = 2.0
@@ -120,27 +136,25 @@ def make_status_dot_icon(state: str) -> QIcon:
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
     center = QPointF(logical_size / 2.0, logical_size / 2.0)
-    radius = 5.2
+    radius = 6.0
 
-    if state == "active":
-        fill = QColor("#10b981")
-        border = QColor("#047857")
-    elif state == "inactive":
-        fill = QColor("#f59e0b")
-        border = QColor("#b45309")
-    elif state == "default":
-        fill = QColor("#64748b")
-        border = QColor("#334155")
-    else:
-        fill = QColor(203, 213, 225, 110)
-        border = QColor("#64748b")
-
-    painter.setPen(QPen(border, 1.3))
-    painter.setBrush(QBrush(fill))
+    palette = {
+        "active": (QColor(16, 185, 129, 60), QColor("#059669")),
+        "inactive": (QColor(245, 158, 11, 65), QColor("#d97706")),
+        "default": (QColor(100, 116, 139, 55), QColor("#64748b")),
+    }
+    halo, core = palette.get(state, palette["default"])
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QBrush(halo))
     painter.drawEllipse(center, radius, radius)
+    painter.setBrush(QBrush(core))
+    painter.drawEllipse(center, radius * 0.56, radius * 0.56)
 
     painter.end()
-    return QIcon(pixmap)
+    icon = QIcon(pixmap)
+    # Keep vibrant status colors even when tray_act_status is disabled
+    icon.addPixmap(pixmap, QIcon.Mode.Disabled)
+    return icon
 
 
 def get_autostart_exec_command(entry_script: str) -> str:

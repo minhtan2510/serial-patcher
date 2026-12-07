@@ -4,6 +4,9 @@ Unit tests for tray icon rendering, autostart desktop entry, and background work
 
 from unittest.mock import MagicMock
 
+from PyQt6.QtCore import QSize
+from PyQt6.QtGui import QIcon
+
 import tray
 import workers
 
@@ -12,6 +15,17 @@ def test_make_tray_icon_all_states(qapp):
     for state in ("active", "inactive", "default", "none"):
         icon = tray.make_tray_icon(state)
         assert not icon.isNull()
+
+
+def test_make_status_dot_icon_states_and_disabled_mode(qapp):
+    for state in ("active", "inactive", "default"):
+        icon = tray.make_status_dot_icon(state)
+        assert not icon.isNull()
+        normal_img = icon.pixmap(QSize(16, 16), QIcon.Mode.Normal).toImage()
+        disabled_img = icon.pixmap(QSize(16, 16), QIcon.Mode.Disabled).toImage()
+        assert not normal_img.isNull()
+        assert not disabled_img.isNull()
+        assert disabled_img == normal_img
 
 
 def test_autostart_entry_create_and_remove(qapp, tmp_path):

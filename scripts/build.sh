@@ -17,6 +17,16 @@ echo "======================================================================"
 echo " Packaging: $OUTPUT_NAME (Standalone ELF Binary)"
 echo "======================================================================"
 
+# 0. Activate local virtual environment if present
+for VENV_ACTIVATE in "$ROOT_DIR/.venv/bin/activate" "$ROOT_DIR/venv/bin/activate"; do
+    if [ -f "$VENV_ACTIVATE" ]; then
+        # shellcheck disable=SC1090
+        source "$VENV_ACTIVATE"
+        echo "[*] Activated virtual environment: $(dirname "$(dirname "$VENV_ACTIVATE")")"
+        break
+    fi
+done
+
 # 1. Ensure Python 3 is available
 if ! command -v python3 &>/dev/null; then
     echo "[-] Error: python3 is required to build."
