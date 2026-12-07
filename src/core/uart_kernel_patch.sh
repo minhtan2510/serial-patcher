@@ -808,9 +808,10 @@ install_module()
     rm -f "${udev_dir}/99-kernel-uart-patcher.rules" "${udev_dir}/99-linux-serial-patcher.rules" 2>/dev/null || true
     local udev_file="${udev_dir}/99-serial-patcher.rules"
     cat << 'EOF' > "$udev_file"
-# Serial Patcher: allow userspace to toggle DTR/RTS protection without root password
+# Serial Patcher: allow userspace to toggle DTR/RTS protection and trigger reset without root password
 ACTION=="add", SUBSYSTEM=="module", KERNEL=="cp210x|ch341|ftdi_sio|pl2303|cdc_acm", RUN+="/bin/sh -c 'chmod 0666 /sys/module/%k/parameters/disable_dtr_rts 2>/dev/null || true'"
 ACTION=="add", SUBSYSTEM=="tty", KERNEL=="ttyUSB*|ttyACM*", RUN+="/bin/sh -c 'chmod 0666 /sys/module/*/parameters/disable_dtr_rts 2>/dev/null || true'"
+ACTION=="add", SUBSYSTEM=="tty", KERNEL=="ttyUSB*", RUN+="/bin/sh -c 'chmod 0222 /sys/class/tty/%k/device/trigger_reset 2>/dev/null || true'"
 EOF
     udevadm control --reload-rules 2>/dev/null || true
 
@@ -820,6 +821,7 @@ EOF
 
     # Rebind devices
     rebind_devices "$MODULE"
+    chmod 0222 "${LSP_ROOT_PREFIX}"/sys/class/tty/ttyUSB*/device/trigger_reset 2>/dev/null || true
 }
 
 # ==============================================================================
@@ -832,18 +834,18 @@ cmd_patch()
     check_deps
 
     prepare_source
-    echo -e "  [1/4] Preparing kernel source (${MOD_FILESTEM}.c)... ${GREEN}[OK]${NC}"
+    printf "  %-40s ${GREEN}[OK]${NC}\n" "[1/4] Prepare source (${MOD_FILESTEM}.c)"
 
     patch_source
-    echo -e "  [2/4] Applying DTR/RTS reset shield patch... ${GREEN}[OK]${NC}"
+    printf "  %-40s ${GREEN}[OK]${NC}\n" "[2/4] Apply DTR/RTS patch"
 
     build_module
-    echo -e "  [3/4] Compiling kernel module (${MOD_FILESTEM}.ko)... ${GREEN}[OK]${NC}"
+    printf "  %-40s ${GREEN}[OK]${NC}\n" "[3/4] Compile module (${MOD_FILESTEM}.ko)"
 
     install_module
-    echo -e "  [4/4] Installing & activating in kernel RAM... ${GREEN}[OK]${NC}"
+    printf "  %-40s ${GREEN}[OK]${NC}\n" "[4/4] Install & load module"
 
-    echo -e "  ${GREEN}${BOLD}[DONE] Driver '${MODULE}' patched successfully (PATCH ACTIVE).${NC}"
+    echo -e "${GREEN}${BOLD}[OK] ${MODULE} patched (PATCH ACTIVE)${NC}"
 }
 
 # ==============================================================================
@@ -865,23 +867,22 @@ cmd_restore()
     if [ ${#override_files[@]} -eq 0 ] && [ ! -f "${LSP_ROOT_PREFIX}/sys/module/${MODULE}/parameters/disable_dtr_rts" ]; then
         remove_dkms
         remove_modprobe_persistence "$MODULE"
-        warn "No override module found for '${MODULE}' in ${updates_dir}."
-        echo -e "  ${GREEN}${BOLD}[DONE] System default driver is already active.${NC}"
+        echo -e "${GREEN}${BOLD}[OK] ${MODULE} already on SYSTEM DEFAULT${NC}"
         return 0
     fi
 
     unload_module_safely "$MODULE"
-    echo -e "  [1/3] Unloading patched driver from RAM... ${GREEN}[OK]${NC}"
+    printf "  %-40s ${GREEN}[OK]${NC}\n" "[1/3] Unload patched module"
 
     remove_dkms
     remove_modprobe_persistence "$MODULE"
     rm -f "${updates_dir}/${MOD_FILESTEM}.ko"* "${updates_dir}/${MODULE}.ko"* 2>/dev/null || true
     rmdir "$updates_dir" 2>/dev/null || true
     depmod -a "$KVER"
-    echo -e "  [2/3] Removing override from updates/ & updating depmod... ${GREEN}[OK]${NC}"
+    printf "  %-40s ${GREEN}[OK]${NC}\n" "[2/3] Remove override & update depmod"
 
     if modprobe "$MODULE"; then
-        echo -e "  [3/3] Reloading factory kernel module... ${GREEN}[OK]${NC}"
+        printf "  %-40s ${GREEN}[OK]${NC}\n" "[3/3] Load factory module"
     else
         die "Failed to load original module"
     fi
@@ -901,7 +902,7 @@ cmd_restore()
     # Rebind devices
     rebind_devices "$MODULE" >/dev/null 2>&1 || true
 
-    echo -e "  ${GREEN}${BOLD}[DONE] Original Ubuntu driver restored (SYSTEM DEFAULT).${NC}"
+    echo -e "${GREEN}${BOLD}[OK] ${MODULE} restored (SYSTEM DEFAULT)${NC}"
 }
 
 cmd_toggle()
@@ -923,13 +924,13 @@ cmd_toggle()
             echo "Y" > "$param_path"
             chmod 0666 "$param_path" 2>/dev/null || true
             write_modprobe_persistence "$MODULE" "1"
-            echo -e "[SUCCESS] PATCH ACTIVE set via sysfs (persisted in modprobe.d)."
+            echo -e "[OK] ${MODULE}: PATCH ACTIVE"
             ;;
         0|off|false|no|disable)
             echo "N" > "$param_path"
             chmod 0666 "$param_path" 2>/dev/null || true
             write_modprobe_persistence "$MODULE" "0"
-            echo -e "[SUCCESS] PATCH INACTIVE set via sysfs (persisted in modprobe.d)."
+            echo -e "[OK] ${MODULE}: PATCH INACTIVE"
             ;;
         *)
             die "Invalid toggle value: $val (use 1/on or 0/off)"

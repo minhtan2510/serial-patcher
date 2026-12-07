@@ -165,9 +165,12 @@ def test_user_config_roundtrip(tmp_path):
 
 
 def test_format_log_line_semantic_tags():
+    run_html = widgets.format_log_line("[RUN] Patch cp210x")
+    assert "#1d4ed8" in run_html
     action_html = widgets.format_log_line("[ACTION] Patching cp210x")
     assert "#1d4ed8" in action_html
     assert "▶" not in action_html
+    assert "#15803d" in widgets.format_log_line("[OK] Reset /dev/ttyUSB0 (DTR, sysfs)")
     assert "#15803d" in widgets.format_log_line("[DONE] Completed")
     assert "✓" not in widgets.format_log_line("  [DONE] Completed")
     assert "✓" not in widgets.format_log_line("  [1/3] Step... [OK]")

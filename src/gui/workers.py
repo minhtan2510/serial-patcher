@@ -2,6 +2,7 @@
 Asynchronous QThread workers for privileged core commands, MCU hardware reset, and udev hotplug.
 """
 
+import errno
 import fcntl
 import os
 import re
@@ -63,7 +64,7 @@ class CommandWorker(QThread):
             if proc.stdout is not None:
                 for line in proc.stdout:
                     clean = ANSI_ESCAPE_RE.sub("", line.rstrip())
-                    if clean.lstrip().startswith("[DONE]"):
+                    if clean.lstrip().startswith(("[OK]", "[DONE]")):
                         has_done = True
                     self.log_signal.emit(clean)
 
@@ -72,16 +73,16 @@ class CommandWorker(QThread):
 
             if rc == 0:
                 if not has_done:
-                    self.log_signal.emit(f"[DONE] {self.task_name} succeeded.")
-                self.finished_signal.emit(True, f"{self.task_name} succeeded.")
+                    self.log_signal.emit(f"[OK] {self.task_name}")
+                self.finished_signal.emit(True, f"{self.task_name} OK")
             elif rc in (126, 127):
-                self.log_signal.emit(f"[CANCEL] {self.task_name} cancelled by user.")
-                self.finished_signal.emit(False, "Operation cancelled.")
+                self.log_signal.emit(f"[WARN] {self.task_name} cancelled")
+                self.finished_signal.emit(False, "Cancelled")
             else:
-                self.log_signal.emit(f"[FAIL] {self.task_name} failed (code: {rc}).")
-                self.finished_signal.emit(False, f"Failed (exit code {rc}).")
+                self.log_signal.emit(f"[ERR] {self.task_name} failed (code {rc})")
+                self.finished_signal.emit(False, f"Failed (code {rc})")
         except Exception as exc:
-            self.log_signal.emit(f"[ERROR] {exc}")
+            self.log_signal.emit(f"[ERR] {exc}")
             self.finished_signal.emit(False, f"Error: {exc}")
 
 
@@ -102,7 +103,7 @@ class BatchCommandWorker(QThread):
         env["PATH"] = f"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:{env.get('PATH', '')}"
         all_ok = True
         for args, label in self.commands:
-            self.log_signal.emit(f"[ACTION] {label}")
+            self.log_signal.emit(f"[RUN] {label}")
             cmd = _build_pkexec_cmd(args)
             try:
                 proc = subprocess.Popen(
@@ -121,19 +122,19 @@ class BatchCommandWorker(QThread):
                 if proc.returncode != 0:
                     all_ok = False
                     if proc.returncode in (126, 127):
-                        self.log_signal.emit(f"[CANCEL] {label} cancelled by user.")
-                        self.finished_signal.emit(False, "Operation cancelled.")
+                        self.log_signal.emit(f"[WARN] {label} cancelled")
+                        self.finished_signal.emit(False, "Cancelled")
                         return
-                    self.log_signal.emit(f"[FAIL] {label} failed (code: {proc.returncode}).")
+                    self.log_signal.emit(f"[ERR] {label} failed (code {proc.returncode})")
             except Exception as exc:
                 all_ok = False
-                self.log_signal.emit(f"[ERROR] {exc}")
+                self.log_signal.emit(f"[ERR] {exc}")
 
         if all_ok:
-            self.log_signal.emit(f"[DONE] {self.task_name} succeeded.")
-            self.finished_signal.emit(True, f"{self.task_name} succeeded.")
+            self.log_signal.emit(f"[OK] {self.task_name}")
+            self.finished_signal.emit(True, f"{self.task_name} OK")
         else:
-            self.finished_signal.emit(False, f"{self.task_name} completed with errors.")
+            self.finished_signal.emit(False, f"{self.task_name} failed")
 
 
 class ResetWorker(QThread):
@@ -184,6 +185,14 @@ class ResetWorker(QThread):
                 stderr=subprocess.DEVNULL,
             )
 
+    def _trigger_reset_sysfs_path(self) -> str:
+        """
+        @brief Return per-port kernel sysfs trigger_reset path for this TTY device.
+        @return Absolute sysfs attribute path under /sys/class/tty/<tty>/device/.
+        """
+        port_name = os.path.basename(self.port)
+        return f"/sys/class/tty/{port_name}/device/trigger_reset"
+
     def _pulse_lines(self, port_path: str):
         """
         @brief Pulse Reset modem control line according to Pin Mapping.
@@ -207,40 +216,45 @@ class ResetWorker(QThread):
 
     def run(self):
         """
-        @brief Execute reset sequence: temporarily unshield, pulse lines, and restore shield.
+        @brief Execute reset sequence via per-port kernel sysfs trigger or ioctl fallback.
         """
         param_file = f"/sys/module/{self.driver}/parameters/disable_dtr_rts" if self.driver else ""
         has_param = bool(param_file and os.path.isfile(param_file))
+        trigger_file = self._trigger_reset_sysfs_path()
+        reset_pin = "dtr" if self.dtr_role == "Reset" else "rts"
+        use_sysfs = os.path.isfile(trigger_file)
+        mode = "sysfs" if use_sysfs else "ioctl"
+        disarmed_shield = False
         success = False
 
         try:
-            if self.was_patch_active and has_param:
-                self.log_signal.emit(f"[RESET] Temporarily disarming reset shield on {self.driver}...")
-                self._write_param(param_file, "N")
+            if use_sysfs:
+                self._write_param(trigger_file, reset_pin)
+            else:
+                if self.was_patch_active and has_param:
+                    self._write_param(param_file, "N")
+                    disarmed_shield = True
 
-            self.log_signal.emit(
-                f"[RESET] Pulsing hardware reset on {self.port} "
-                f"(DTR={self.dtr_role}, RTS={self.rts_role})..."
-            )
-            self._pulse_lines(self.port)
+                self._pulse_lines(self.port)
 
-            self.log_signal.emit(f"[SUCCESS] Hardware reset triggered successfully on {self.port}.")
+            self.log_signal.emit(f"[OK] Reset {self.port} ({reset_pin.upper()}, {mode})")
             success = True
-            msg = f"Hardware reset {self.port} OK"
+            msg = f"Reset {self.port} OK"
 
         except Exception as exc:
-            self.log_signal.emit(f"[ERROR] Hardware reset failed: {exc}")
+            self.log_signal.emit(f"[ERR] Reset {self.port}: {exc}")
+            if isinstance(exc, OSError) and exc.errno == errno.EBUSY:
+                self.log_signal.emit("[INFO] Port busy — rebuild driver for sysfs reset")
             success = False
-            msg = f"Hardware reset failed: {exc}"
+            msg = f"Reset failed: {exc}"
 
         finally:
-            if self.was_patch_active and has_param:
+            if disarmed_shield and has_param:
                 time.sleep(0.05)
                 try:
                     self._write_param(param_file, "Y")
-                    self.log_signal.emit(f"[RESET] Reset shield re-armed on {self.driver}.")
                 except Exception as exc:
-                    self.log_signal.emit(f"[WARN] Failed to re-arm shield: {exc}")
+                    self.log_signal.emit(f"[WARN] Re-arm shield failed: {exc}")
 
             self.finished_signal.emit(success, msg)
 

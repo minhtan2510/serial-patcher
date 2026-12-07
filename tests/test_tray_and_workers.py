@@ -2,6 +2,7 @@
 Unit tests for tray icon rendering, autostart desktop entry, and background workers.
 """
 
+import errno
 from unittest.mock import MagicMock
 
 from PyQt6.QtCore import QSize
@@ -64,37 +65,43 @@ def test_command_worker_success_and_cancel(qapp, monkeypatch):
         def wait(self):
             return self.returncode
 
-    monkeypatch.setattr(workers.subprocess, "Popen", lambda *a, **kw: FakeProc(0, ["[OK] Step 1\n"]))
-    w = workers.CommandWorker(["toggle", "cp210x", "1"], "Set PATCH ACTIVE")
+    monkeypatch.setattr(workers.subprocess, "Popen", lambda *a, **kw: FakeProc(0, ["  [1/1] Step [OK]\n"]))
+    w = workers.CommandWorker(["toggle", "cp210x", "1"], "cp210x: PATCH ACTIVE")
     results = []
+    logs = []
+    w.log_signal.connect(logs.append)
     w.finished_signal.connect(lambda ok, msg: results.append((ok, msg)))
     w.run()
-    assert results == [(True, "Set PATCH ACTIVE succeeded.")]
+    assert results == [(True, "cp210x: PATCH ACTIVE OK")]
+    assert logs == ["  [1/1] Step [OK]", "[OK] cp210x: PATCH ACTIVE"]
 
     monkeypatch.setattr(workers.subprocess, "Popen", lambda *a, **kw: FakeProc(126, []))
-    w2 = workers.CommandWorker(["patch", "cp210x", "-y"], "Patching cp210x")
+    w2 = workers.CommandWorker(["patch", "cp210x", "-y"], "Patch cp210x")
+    logs2 = []
     results2 = []
+    w2.log_signal.connect(logs2.append)
     w2.finished_signal.connect(lambda ok, msg: results2.append((ok, msg)))
     w2.run()
-    assert results2 == [(False, "Operation cancelled.")]
+    assert logs2 == ["[WARN] Patch cp210x cancelled"]
+    assert results2 == [(False, "Cancelled")]
 
     monkeypatch.setattr(
         workers.subprocess,
         "Popen",
-        lambda *a, **kw: FakeProc(0, ["  [DONE] Driver 'cp210x' patched successfully (PATCH ACTIVE).\n"]),
+        lambda *a, **kw: FakeProc(0, ["[OK] cp210x patched (PATCH ACTIVE)\n"]),
     )
-    w3 = workers.CommandWorker(["patch", "cp210x", "-y"], "Patching cp210x")
+    w3 = workers.CommandWorker(["patch", "cp210x", "-y"], "Patch cp210x")
     logs3 = []
     w3.log_signal.connect(logs3.append)
     w3.run()
-    assert logs3 == ["  [DONE] Driver 'cp210x' patched successfully (PATCH ACTIVE)."]
+    assert logs3 == ["[OK] cp210x patched (PATCH ACTIVE)"]
 
 
 def test_batch_command_worker(qapp, monkeypatch):
     class FakeProc:
         def __init__(self):
             self.returncode = 0
-            self.stdout = iter(["[DONE] ok\n"])
+            self.stdout = iter(["[OK] ok\n"])
 
         def wait(self):
             return 0
@@ -102,12 +109,12 @@ def test_batch_command_worker(qapp, monkeypatch):
     monkeypatch.setattr(workers.subprocess, "Popen", lambda *a, **kw: FakeProc())
     bw = workers.BatchCommandWorker(
         [(["patch", "cp210x", "-y"], "Patch cp210x"), (["patch", "cdc_acm", "-y"], "Patch cdc_acm")],
-        "Patching 2 driver(s)",
+        "Patch 2 driver(s)",
     )
     results = []
     bw.finished_signal.connect(lambda ok, msg: results.append((ok, msg)))
     bw.run()
-    assert results == [(True, "Patching 2 driver(s) succeeded.")]
+    assert results == [(True, "Patch 2 driver(s) OK")]
 
 
 def test_reset_worker_pulses_and_rearms(qapp, tmp_path, monkeypatch):
@@ -116,10 +123,53 @@ def test_reset_worker_pulses_and_rearms(qapp, tmp_path, monkeypatch):
     rw._write_param = MagicMock()
     rw._pulse_lines = MagicMock()
 
-    monkeypatch.setattr(workers.os.path, "isfile", lambda p: True)
+    monkeypatch.setattr(workers.os.path, "isfile", lambda p: "disable_dtr_rts" in p)
+    logs = []
     results = []
+    rw.log_signal.connect(logs.append)
     rw.finished_signal.connect(lambda ok, msg: results.append((ok, msg)))
     rw.run()
 
     assert rw._pulse_lines.called
-    assert results[0][0] is True
+    assert rw._write_param.call_count == 2
+    assert logs == ["[OK] Reset /dev/ttyUSB0 (DTR, ioctl)"]
+    assert results == [(True, "Reset /dev/ttyUSB0 OK")]
+
+
+def test_reset_worker_uses_kernel_sysfs_trigger_when_available(qapp, tmp_path, monkeypatch):
+    trigger_file = tmp_path / "trigger_reset"
+    trigger_file.write_text("", encoding="utf-8")
+
+    rw = workers.ResetWorker("/dev/ttyUSB0", "cp210x", True, dtr_role="Boot", rts_role="Reset")
+    monkeypatch.setattr(rw, "_trigger_reset_sysfs_path", lambda: str(trigger_file))
+    rw._pulse_lines = MagicMock()
+
+    writes = []
+    rw._write_param = lambda path, val: writes.append((path, val))
+
+    logs = []
+    results = []
+    rw.log_signal.connect(logs.append)
+    rw.finished_signal.connect(lambda ok, msg: results.append((ok, msg)))
+    rw.run()
+
+    assert rw._pulse_lines.called is False
+    assert writes == [(str(trigger_file), "rts")]
+    assert logs == ["[OK] Reset /dev/ttyUSB0 (RTS, sysfs)"]
+    assert results == [(True, "Reset /dev/ttyUSB0 OK")]
+
+
+def test_reset_worker_ebusy_logs_rebuild_hint(qapp, monkeypatch):
+    rw = workers.ResetWorker("/dev/ttyUSB0", "cp210x", False, dtr_role="Reset", rts_role="Boot")
+    monkeypatch.setattr(workers.os.path, "isfile", lambda p: False)
+    rw._pulse_lines = MagicMock(side_effect=OSError(errno.EBUSY, "Device or resource busy"))
+
+    logs = []
+    results = []
+    rw.log_signal.connect(logs.append)
+    rw.finished_signal.connect(lambda ok, msg: results.append((ok, msg)))
+    rw.run()
+
+    assert logs[0].startswith("[ERR] Reset /dev/ttyUSB0:")
+    assert logs[1] == "[INFO] Port busy — rebuild driver for sysfs reset"
+    assert results[0][0] is False

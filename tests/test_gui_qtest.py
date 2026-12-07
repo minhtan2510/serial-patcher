@@ -106,7 +106,7 @@ def test_qtest_switch_direct_sysfs_write_and_pkexec_fallback(active_app, qapp, t
 
     assert toggled_calls == []
     assert fake_param.read_text(encoding="utf-8") == "N"
-    assert "cp210x: PATCH INACTIVE" in active_app.txt_log.toPlainText()
+    assert "[OK] cp210x: PATCH INACTIVE" in active_app.txt_log.toPlainText()
     assert active_app.lbl_pill.text() == "PATCH INACTIVE"
 
     def fake_open_denied(path, mode="r", *args, **kwargs):
@@ -118,8 +118,7 @@ def test_qtest_switch_direct_sysfs_write_and_pkexec_fallback(active_app, qapp, t
     QTest.mouseClick(active_app.switch, Qt.MouseButton.LeftButton)
     qapp.processEvents()
 
-    assert toggled_calls == [(["toggle", "cp210x", "1"], "Set PATCH ACTIVE")]
-    assert "Elevating via pkexec..." in active_app.txt_log.toPlainText()
+    assert toggled_calls == [(["toggle", "cp210x", "1"], "cp210x: PATCH ACTIVE")]
 
 
 def test_qtest_scan_and_reset_buttons(active_app, qapp, monkeypatch):
@@ -529,3 +528,70 @@ def test_qtest_smooth_button_and_combobox_antialiased_hover(active_app, qapp):
     assert cancel_border.name().lower() == "#94a3b8"
     assert cancel_w == 1.0
     confirm_dlg.close()
+
+
+def test_qtest_tray_reset_finished_does_not_call_show_message(active_app, monkeypatch):
+    monkeypatch.setattr(app_mod.QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: True))
+    monkeypatch.setattr(app_mod.QSystemTrayIcon, "show", lambda self: None)
+    monkeypatch.setattr(app_mod.QSystemTrayIcon, "setIcon", lambda self, icon: None)
+
+    active_app._setup_tray()
+    assert active_app.tray is not None
+
+    show_message_calls = []
+    monkeypatch.setattr(
+        active_app.tray,
+        "showMessage",
+        lambda *args, **kwargs: show_message_calls.append((args, kwargs)),
+    )
+
+    active_app.hide()
+    assert active_app.isVisible() is False
+
+    active_app._on_reset_finished(True, "Hardware reset /dev/ttyUSB0 OK")
+    active_app._on_reset_finished(False, "Hardware reset failed: Permission denied")
+
+    assert show_message_calls == []
+    assert active_app.is_operating is False
+    assert active_app._tray_last_state == "active"
+    assert active_app.tray_act_reset.isEnabled() is True
+
+
+def test_qtest_log_step_ok_alignment_constant_across_scrollbar(active_app, qapp):
+    from PyQt6.QtGui import QTextCursor
+
+    active_app.show()
+    active_app.txt_log.clear()
+    qapp.processEvents()
+
+    for _ in range(3):
+        for line in (
+            "\n[RUN] Patch cp210x",
+            "  [1/4] Prepare source (cp210x.c)          [OK]",
+            "  [2/4] Apply DTR/RTS patch                [OK]",
+            "  [3/4] Compile module (cp210x.ko)         [OK]",
+            "  [4/4] Install & load module              [OK]",
+            "[OK] cp210x patched (PATCH ACTIVE)",
+        ):
+            active_app.log(line)
+            qapp.processEvents()
+
+    assert active_app.txt_log.verticalScrollBar().isVisible() is True
+
+    tab_positions = []
+    badge_xs = []
+    block = active_app.txt_log.document().begin()
+    while block.isValid():
+        text = block.text()
+        if "\t" in text and "[OK]" in text:
+            tabs = [t.position for t in block.blockFormat().tabPositions()]
+            assert len(tabs) == 1
+            tab_positions.append(tabs[0])
+            cursor = QTextCursor(block)
+            cursor.setPosition(block.position() + text.index("[OK]"))
+            badge_xs.append(active_app.txt_log.cursorRect(cursor).x())
+        block = block.next()
+
+    assert len(badge_xs) == 12
+    assert len(set(tab_positions)) == 1
+    assert len(set(badge_xs)) == 1

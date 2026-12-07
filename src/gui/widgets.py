@@ -97,7 +97,7 @@ def format_log_line(line: str, width_cols: int = 64) -> str:
     body = line_clean.lstrip()
     escaped_body = html.escape(body)
 
-    if re.match(r"^\[ACTION\]", body):
+    if re.match(r"^\[(RUN|ACTION)\]", body):
         return (
             '<div style="margin-top: 4px; margin-bottom: 2px; '
             f'color: #1d4ed8; font-weight: bold;">{escaped_body}</div>'
@@ -135,7 +135,7 @@ def format_log_line(line: str, width_cols: int = 64) -> str:
 
     if re.match(r"^\[OK\]", body):
         return (
-            f'{indent_prefix}<span style="color: #16a34a; font-weight: bold;">'
+            f'{indent_prefix}<span style="color: #15803d; font-weight: bold;">'
             f"{escaped_body}</span>"
         )
 

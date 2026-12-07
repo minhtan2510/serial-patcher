@@ -462,10 +462,14 @@ class UARTShieldApp(QWidget):
             return
 
         doc = self.txt_log.document()
-        tab_x = max(
-            200,
-            self.txt_log.viewport().width() - int(doc.documentMargin() * 2) - 10,
-        )
+        sb = self.txt_log.verticalScrollBar()
+        vp_w = self.txt_log.viewport().width()
+        if vp_w >= 200:
+            sb_reserve = 0 if sb.isVisible() else sb.sizeHint().width()
+            stable_vp_w = vp_w - sb_reserve
+        else:
+            stable_vp_w = self.WINDOW_WIDTH - 64
+        tab_x = max(200, stable_vp_w - int(doc.documentMargin() * 2) - 8)
         cursor = self.txt_log.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.End)
 
@@ -558,7 +562,7 @@ class UARTShieldApp(QWidget):
         try:
             raw_ports = list_serial_ports("/dev", self.config.get("port_filters"))
         except Exception as exc:
-            self.log(f"Error scanning /dev: {exc}")
+            self.log(f"[ERR] Scan /dev failed: {exc}")
             raw_ports = []
 
         ports_changed = raw_ports != self._last_raw_ports
@@ -748,7 +752,7 @@ class UARTShieldApp(QWidget):
             return
 
         self.set_operating(True, task_name)
-        self.log(f"\n[ACTION] {task_name}")
+        self.log(f"\n[RUN] {task_name}")
 
         self.worker = CommandWorker(args, task_name)
         self.worker.log_signal.connect(self.log)
@@ -768,8 +772,6 @@ class UARTShieldApp(QWidget):
     def _on_command_finished(self, success: bool, msg: str):
         self.set_operating(False, msg)
         self.refresh_devices()
-        if not success:
-            self.log("[WARN] Operation cancelled or failed; switch reverted to match kernel state.")
 
     # --------------------------------------------------------------------------
     # System Tray & Autostart Companion
@@ -979,13 +981,13 @@ class UARTShieldApp(QWidget):
             entry_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "main.py")
             write_autostart_entry(enabled, entry_script=entry_script)
             if enabled:
-                self.log("[SUCCESS] Autostart on boot enabled.")
+                self.log("[OK] Autostart enabled")
                 self._flash_footer("Autostart on boot enabled")
             else:
-                self.log("[INFO] Autostart on boot disabled.")
+                self.log("[INFO] Autostart disabled")
                 self._flash_footer("Autostart disabled")
         except Exception as exc:
-            self.log(f"[ERROR] Failed to update autostart setting: {exc}")
+            self.log(f"[ERR] Autostart failed: {exc}")
 
     def _show_window(self):
         self.refresh_timer.setInterval(8000)
@@ -1034,17 +1036,17 @@ class UARTShieldApp(QWidget):
         try:
             with open(param_file, "w", encoding="utf-8") as f:
                 f.write(val_str)
-            self.log(f"[SUCCESS] {driver}: {label}")
+            self.log(f"[OK] {driver}: {label}")
             self._update_selected_info()
             self._flash_footer(label)
             return
         except PermissionError:
-            self.log("[INFO] Elevating via pkexec...")
+            pass
         except Exception as e:
-            self.log(f"[WARN] Sysfs write failed ({e}), retrying via pkexec...")
+            self.log(f"[WARN] Sysfs write failed: {e}")
 
         val_arg = "1" if new_state else "0"
-        self._run_core_command(["toggle", driver, val_arg], f"Set {label}")
+        self._run_core_command(["toggle", driver, val_arg], f"{driver}: {label}")
 
     def patch_driver(self, force: bool = False):
         driver = self._get_current_driver()
@@ -1069,7 +1071,7 @@ class UARTShieldApp(QWidget):
         ):
             return
 
-        task_label = f"Rebuilding {driver}" if force else f"Patching {driver}"
+        task_label = f"Rebuild {driver}" if force else f"Patch {driver}"
         self._run_core_command(["patch", driver, "-y"], task_label)
 
     def patch_all_connected(self):
@@ -1086,8 +1088,8 @@ class UARTShieldApp(QWidget):
         if not drivers:
             self._flash_footer("All connected drivers are already patched")
             return
-        commands = [(["patch", drv, "-y"], f"Patching {drv}") for drv in drivers]
-        self._run_batch_commands(commands, f"Patching {len(drivers)} driver(s)")
+        commands = [(["patch", drv, "-y"], f"Patch {drv}") for drv in drivers]
+        self._run_batch_commands(commands, f"Patch {len(drivers)} driver(s)")
 
     def _show_card_context_menu(self, pos):
         driver = self._get_current_driver()
@@ -1140,7 +1142,7 @@ class UARTShieldApp(QWidget):
         ):
             return
 
-        self._run_core_command(["restore", driver, "-y"], f"Restoring {driver}")
+        self._run_core_command(["restore", driver, "-y"], f"Restore {driver}")
 
     def trigger_reset(self):
         if self.is_operating:
@@ -1149,7 +1151,7 @@ class UARTShieldApp(QWidget):
         port = self._get_current_port()
         driver = self._get_current_driver()
         if not port or not os.path.exists(port):
-            self.log("[WARN] No valid serial port connected to reset.")
+            self.log("[WARN] No valid serial port")
             return
 
         _, was_patch_active = read_driver_shield_state(driver) if driver else (False, False)
@@ -1184,11 +1186,11 @@ class UARTShieldApp(QWidget):
                 for key, label in (("usb", "USB"), ("acm", "ACM"), ("serial", "Serial"))
                 if filters.get(key)
             ]
-            filter_str = ", ".join(active_filters) if active_filters else "None"
+            filter_str = ",".join(active_filters) if active_filters else "None"
             self.log(
-                f"[INFO] Settings updated: DTR={self.config.get('dtr_role')}, "
+                f"[INFO] Settings: DTR={self.config.get('dtr_role')}, "
                 f"RTS={self.config.get('rts_role')}, "
-                f"Filter=[{filter_str}]"
+                f"Filter={filter_str}"
             )
             self._last_raw_ports = None
             self.refresh_devices()
@@ -1197,8 +1199,3 @@ class UARTShieldApp(QWidget):
     def _on_reset_finished(self, success: bool, msg: str):
         self.set_operating(False, msg)
         self._update_selected_info()
-
-        if not self.isVisible() and hasattr(self, "tray") and self.tray is not None:
-            icon = QSystemTrayIcon.MessageIcon.Information if success else QSystemTrayIcon.MessageIcon.Warning
-            port = self._get_current_port()
-            self.tray.showMessage(APP_NAME, f"Hardware reset on {port}: {msg}", icon, 2500)
