@@ -62,6 +62,9 @@ LinuxUART/
    - Do **not** implement immediately. First analyze the request and explore relevant files.
    - Follow the `/grill-me` workflow using `ask_question` **one question at a time** (with a recommended answer) until all requirements and design decisions are completely clear.
    - Once requirements are clear, present a concise summary of what you understood and **wait for the user's explicit confirmation** before editing files or running implementation steps.
+5. **Git & Delivery Hygiene**:
+   - After implementing changes and rebuilding `./Serial_Patcher`, keep the working tree uncommitted for visual review unless the user explicitly asks to commit.
+   - **Never** run `git push` (branches or tags) automatically unless explicitly instructed by the user.
 
 ---
 
@@ -124,6 +127,14 @@ sudo ./src/core/uart_kernel_patch.sh restore cp210x -y
    - `rmmod` fails if a serial port is open in userspace. `unload_module_safely()` in `uart_kernel_patch.sh` unbinds USB interfaces prior to unloading, and `scanner.check_port_lock()` warns in the GUI if `fuser` detects an active lock.
 3. **Settings & Port Filter Guard**:
    - `PreferencesDialog` enforces at least one checked port filter (`USB`, `ACM`, `Serial`): when only one filter remains checked, it is disabled/dimmed (`setEnabled(False)`) and `PreferencesDialog._on_filter_toggled()` also guards against programmatic unchecking.
-4. **Anti-Aliased `QPainter` Controls & Transparent QSS Slots**:
+4. **Anti-Aliased `QPainter` Controls, Slate Hover Palette & Frameless Modals**:
    - `SmoothButton` and `PortComboBox` (`src/gui/widgets.py`) paint rounded surfaces and borders directly in `paintEvent()` via `paint_rounded_surface()` with subpixel inset, ending the background `QPainter` (`painter.end()`) before calling `super().paintEvent(event)`.
    - In `src/gui/styles.py`, keep `background-color: transparent; border: 1px solid transparent; outline: none;` on `QComboBox` and `SmoothButton` selectors (rather than `border: none;` on bordered controls) so padding/sizeHint remain unchanged while Qt6 QSS does not overdraw aliased borders or dotted focus outlines.
+   - Do **not** use bright blue (`#3b82f6`) hover/focus borders on outlined buttons or `PortComboBox`; keep hover/focus unified on the neutral Slate palette (`#f1f5f9` fill, `#94a3b8` `1.0px` border) matching `Restore`, reserving `#2563eb` for primary CTAs and checked checkboxes.
+   - Keep all modal dialogs (`PreferencesDialog`, `ConfirmDialog`) on the shared frameless rounded-card + `_BackdropOverlay` + flat `#e2e8f0` divider pattern (no native OS window chrome or `QGroupBox`).
+5. **System Tray Formatting & Disabled Icon Vibrancy**:
+   - Keep `No Device Connected` icon-free with `tray_act_status` hidden.
+   - Format driver names via `_format_driver_name()` (e.g., `CP210x`, `CDC_ACM`) and separate fields with middle dot `·` across the tray status row, `Switch Port` submenu, and tooltip.
+   - Do not attach icons to checkable `Switch Port` submenu actions (avoids conflicting with Qt/GNOME AppIndicator radio indicators), and keep `icon.addPixmap(pixmap, QIcon.Mode.Disabled)` in `make_status_dot_icon()` so disabled status rows retain vibrant colors.
+6. **Sysfs Test Isolation**:
+   - Any GUI or unit test touching `/sys/module/<driver>/parameters/disable_dtr_rts` must mock `builtins.open` (e.g., raising `PermissionError` for the `pkexec` fallback path or redirecting to `tmp_path`) so running tests on a patched host never mutates live kernel sysfs parameters.
