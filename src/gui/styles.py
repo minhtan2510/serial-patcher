@@ -123,7 +123,7 @@ MAIN_WINDOW_STYLESHEET = """
     QFrame#log_header {
         background-color: #f8fafc;
         border: none;
-        border-bottom: 1px solid #cbd5e1;
+        border-bottom: 1px solid #e2e8f0;
         border-top-left-radius: 12px;
         border-top-right-radius: 12px;
     }
@@ -162,18 +162,14 @@ MAIN_WINDOW_STYLESHEET = """
         color: #047857;
     }
     QComboBox {
-        background-color: #f8fafc;
-        border: 1px solid #cbd5e1;
-        border-radius: 8px;
+        background-color: transparent;
+        border: 1px solid transparent;
+        outline: none;
         padding: 6px 12px;
         padding-right: 28px;
         font-size: 12.5px;
         font-weight: 400;
-        color: #475569;
-    }
-    QComboBox:hover {
-        border: 1px solid #3b82f6;
-        background-color: #ffffff;
+        color: #0f172a;
     }
     QComboBox::drop-down {
         subcontrol-origin: padding;
@@ -193,78 +189,58 @@ MAIN_WINDOW_STYLESHEET = """
         selection-background-color: transparent;
     }
     QPushButton#btn_scan {
-        background-color: #f8fafc;
+        background-color: transparent;
         color: #475569;
-        border: 1px solid #e2e8f0;
-        border-radius: 8px;
+        border: 1px solid transparent;
+        outline: none;
         padding: 0px;
         font-size: 15px;
         font-weight: 500;
     }
     QPushButton#btn_scan:hover {
-        background-color: #f1f5f9;
         color: #0f172a;
-        border: 1px solid #3b82f6;
     }
     QPushButton#btn_reset, QPushButton#btn_settings {
-        background-color: #f8fafc;
+        background-color: transparent;
         color: #64748b;
-        border: 1px solid #e2e8f0;
-        border-radius: 6px;
+        border: 1px solid transparent;
+        outline: none;
         padding: 2px 8px;
         font-size: 11px;
         font-weight: 500;
     }
     QPushButton#btn_reset:hover, QPushButton#btn_settings:hover {
-        background-color: #f1f5f9;
         color: #334155;
-        border: 1px solid #cbd5e1;
     }
     QPushButton#btn_reset:disabled, QPushButton#btn_settings:disabled {
         color: #cbd5e1;
-        border: 1px solid #f1f5f9;
-        background-color: transparent;
     }
     QPushButton#btn_patch {
-        background-color: #2563eb;
+        background-color: transparent;
         color: #ffffff;
-        border: 1px solid #2563eb;
-        border-radius: 8px;
+        border: 1px solid transparent;
+        outline: none;
         padding: 8px 12px;
         font-size: 12px;
         font-weight: 600;
     }
-    QPushButton#btn_patch:hover {
-        background-color: #1d4ed8;
-        border-color: #1d4ed8;
-    }
     QPushButton#btn_patch[secondary="true"] {
-        background-color: #ffffff;
         color: #0f172a;
-        border: 1px solid #cbd5e1;
-    }
-    QPushButton#btn_patch[secondary="true"]:hover {
-        background-color: #f1f5f9;
-        border: 1px solid #3b82f6;
     }
     QPushButton#btn_restore {
-        background-color: #f8fafc;
+        background-color: transparent;
         color: #475569;
-        border: 1px solid #e2e8f0;
-        border-radius: 8px;
+        border: 1px solid transparent;
+        outline: none;
         padding: 8px 12px;
         font-size: 12px;
         font-weight: 500;
     }
     QPushButton#btn_restore:hover {
-        background-color: #f1f5f9;
         color: #0f172a;
-        border: 1px solid #cbd5e1;
     }
     QPushButton#btn_patch:disabled, QPushButton#btn_restore:disabled {
-        background-color: #f8fafc;
         color: #94a3b8;
-        border: 1px solid #e2e8f0;
     }
     QTextEdit#txt_log {
         background-color: transparent;
@@ -299,49 +275,77 @@ MAIN_WINDOW_STYLESHEET = """
     }
 """
 
-PREFERENCES_DIALOG_STYLESHEET = """
-    QDialog {
-        background-color: #f8fafc;
-    }
-    QGroupBox {
+DIALOG_BUTTONS_STYLESHEET = """
+    QPushButton#btn_dialog_cancel {
+        background-color: transparent;
+        color: #334155;
+        border: 1px solid transparent;
+        outline: none;
+        padding: 7px 14px;
+        font-size: 12px;
         font-weight: bold;
+    }
+    QPushButton#btn_dialog_cancel:hover {
+        color: #0f172a;
+    }
+    QPushButton#btn_dialog_confirm {
+        background-color: transparent;
+        color: #ffffff;
+        border: none;
+        outline: none;
+        padding: 7px 16px;
         font-size: 12px;
-        color: #0f172a;
-        border: 1px solid #cbd5e1;
-        border-radius: 8px;
-        margin-top: 8px;
-        padding-top: 14px;
+        font-weight: bold;
+    }
+"""
+
+PREFERENCES_DIALOG_STYLESHEET = """
+    QFrame#preferences_card {
         background-color: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 12px;
     }
-    QGroupBox::title {
-        subcontrol-origin: margin;
-        left: 10px;
-        padding: 0 4px;
+    QLabel#preferences_title {
+        font-size: 15px;
+        font-weight: bold;
         color: #0f172a;
+        background-color: transparent;
     }
-    QCheckBox, QGroupBox QCheckBox {
+    QLabel#preferences_section_title {
+        background: transparent;
+        border: none;
+        color: #334155;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+    }
+    QFrame#preferences_divider {
+        background-color: #e2e8f0;
+        border: none;
+        min-height: 1px;
+        max-height: 1px;
+    }
+    QCheckBox {
         background-color: transparent;
         font-weight: normal;
         font-size: 12px;
         color: #0f172a;
     }
-    QLabel, QGroupBox QLabel {
+    QLabel {
         background-color: transparent;
         font-weight: normal;
-        color: #0f172a;
+        font-size: 12.5px;
+        color: #334155;
     }
-    QComboBox, QGroupBox QComboBox {
-        background-color: #ffffff;
-        border: 1px solid #cbd5e1;
-        border-radius: 8px;
+    QComboBox {
+        background-color: transparent;
+        border: 1px solid transparent;
+        outline: none;
         padding: 5px 10px;
         padding-right: 28px;
         font-size: 12px;
         font-weight: normal;
         color: #0f172a;
-    }
-    QComboBox:hover {
-        border: 1px solid #3b82f6;
     }
     QComboBox::drop-down {
         subcontrol-origin: padding;
@@ -360,7 +364,7 @@ PREFERENCES_DIALOG_STYLESHEET = """
         outline: 0px;
         selection-background-color: transparent;
     }
-"""
+""" + DIALOG_BUTTONS_STYLESHEET
 
 CONFIRM_DIALOG_STYLESHEET = """
     QFrame#confirm_card {
@@ -379,39 +383,4 @@ CONFIRM_DIALOG_STYLESHEET = """
         color: #334155;
         background-color: transparent;
     }
-    QPushButton#btn_dialog_cancel {
-        background-color: #ffffff;
-        color: #334155;
-        border: 1px solid #cbd5e1;
-        border-radius: 8px;
-        padding: 7px 14px;
-        font-size: 12px;
-        font-weight: bold;
-    }
-    QPushButton#btn_dialog_cancel:hover {
-        background-color: #f8fafc;
-        border: 1px solid #94a3b8;
-        color: #0f172a;
-    }
-    QPushButton#btn_dialog_cancel:focus {
-        border: 1px solid #3b82f6;
-    }
-    QPushButton#btn_dialog_confirm {
-        background-color: #2563eb;
-        color: #ffffff;
-        border: none;
-        border-radius: 8px;
-        padding: 7px 16px;
-        font-size: 12px;
-        font-weight: bold;
-    }
-    QPushButton#btn_dialog_confirm:hover {
-        background-color: #1d4ed8;
-    }
-    QPushButton#btn_dialog_confirm:pressed {
-        background-color: #1e40af;
-    }
-    QPushButton#btn_dialog_confirm:focus {
-        background-color: #1d4ed8;
-    }
-"""
+""" + DIALOG_BUTTONS_STYLESHEET

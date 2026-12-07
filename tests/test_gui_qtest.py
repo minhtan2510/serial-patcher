@@ -296,6 +296,35 @@ def test_qtest_open_preferences_save_refreshes_devices(active_app, monkeypatch):
     assert active_app.config["port_filters"]["acm"] is True
 
 
+def test_qtest_preferences_dialog_frameless_overlay_and_dismiss(qapp, active_app):
+    dlg_backdrop = widgets.PreferencesDialog(parent=active_app, config=active_app.config)
+    assert bool(dlg_backdrop.windowFlags() & Qt.WindowType.FramelessWindowHint)
+    assert dlg_backdrop.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground) is True
+    assert dlg_backdrop.card.objectName() == "preferences_card"
+    assert dlg_backdrop.btn_cancel.objectName() == "btn_dialog_cancel"
+    assert dlg_backdrop.btn_save.objectName() == "btn_dialog_confirm"
+    assert dlg_backdrop._overlay is not None
+
+    overlay = dlg_backdrop._overlay
+    dlg_backdrop.show()
+    qapp.processEvents()
+    assert overlay.size() == active_app.rect().size()
+    assert overlay.isVisible() is True
+
+    QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=QPoint(4, 4))
+    qapp.processEvents()
+    assert dlg_backdrop.result() == QDialog.DialogCode.Rejected
+    assert dlg_backdrop._overlay is None
+
+    dlg_esc = widgets.PreferencesDialog(parent=active_app, config=active_app.config)
+    dlg_esc.show()
+    qapp.processEvents()
+    QTest.keyClick(dlg_esc, Qt.Key.Key_Escape)
+    qapp.processEvents()
+    assert dlg_esc.result() == QDialog.DialogCode.Rejected
+    assert dlg_esc._overlay is None
+
+
 def test_qtest_ui_icons_removed_and_log_action_states(active_app):
     assert active_app.btn_scan.text() == "↻"
     assert active_app.btn_settings.text() == "Settings"
@@ -425,3 +454,78 @@ def test_qtest_tray_menu_labels_and_quick_actions(active_app, monkeypatch):
     assert active_app.tray_act_status.icon().isNull()
     assert active_app.tray_act_toggle.isEnabled() is False
     assert active_app.tray_act_reset.isEnabled() is False
+
+
+def test_qtest_smooth_button_and_combobox_antialiased_hover(active_app, qapp):
+    for btn in (
+        active_app.btn_scan,
+        active_app.btn_patch,
+        active_app.btn_restore,
+        active_app.btn_reset,
+        active_app.btn_settings,
+    ):
+        assert isinstance(btn, widgets.SmoothButton)
+
+    # Normal vs hovered btn_scan (unified Slate hover)
+    _, _, normal_border, normal_w = active_app.btn_scan._resolve_surface_style()
+    assert normal_border.name().lower() == "#cbd5e1"
+    assert normal_w == 1.0
+
+    active_app.btn_scan._hovered = True
+    active_app.btn_scan.update()
+    qapp.processEvents()
+    _, hover_fill, hover_border, hover_w = active_app.btn_scan._resolve_surface_style()
+    assert hover_fill.name().lower() == "#f1f5f9"
+    assert hover_border.name().lower() == "#94a3b8"
+    assert hover_w == 1.0
+
+    scan_img = active_app.btn_scan.grab().toImage()
+    assert not scan_img.isNull()
+    scan_mid_x = scan_img.width() // 2
+    scan_border_px = scan_img.pixelColor(scan_mid_x, 1)
+    assert abs(scan_border_px.blue() - scan_border_px.red()) < 40
+
+    # Secondary btn_patch hover vs btn_restore hover (both unified Slate)
+    active_app.btn_patch.setEnabled(True)
+    active_app.btn_patch.setProperty("secondary", "true")
+    active_app.btn_patch._hovered = True
+    _, patch_fill, patch_border, patch_w = active_app.btn_patch._resolve_surface_style()
+    assert patch_fill.name().lower() == "#f1f5f9"
+    assert patch_border.name().lower() == "#94a3b8"
+    assert patch_w == 1.0
+
+    active_app.btn_restore._hovered = True
+    _, _, restore_border, restore_w = active_app.btn_restore._resolve_surface_style()
+    assert restore_border.name().lower() == "#cbd5e1"
+    assert restore_w == 1.0
+
+    # PortComboBox normal and hovered rendering (neutral Slate border & #f1f5f9 hover fill)
+    normal_cmb_img = active_app.combo_ports.grab().toImage()
+    assert not normal_cmb_img.isNull()
+    active_app.combo_ports._hovered = True
+    active_app.combo_ports.update()
+    qapp.processEvents()
+    hover_cmb_img = active_app.combo_ports.grab().toImage()
+    assert not hover_cmb_img.isNull()
+    assert hover_cmb_img != normal_cmb_img
+    cmb_mid_x = hover_cmb_img.width() // 2
+    cmb_border_px = hover_cmb_img.pixelColor(cmb_mid_x, 1)
+    assert abs(cmb_border_px.blue() - cmb_border_px.red()) < 40
+
+    # Dialog buttons use SmoothButton and Slate focus/hover on Cancel
+    pref_dlg = widgets.PreferencesDialog(parent=active_app, config=active_app.config)
+    assert isinstance(pref_dlg.btn_cancel, widgets.SmoothButton)
+    assert isinstance(pref_dlg.btn_save, widgets.SmoothButton)
+    pref_dlg.close()
+
+    confirm_dlg = widgets.ConfirmDialog(
+        parent=active_app, title="Test", message="Body", default_confirm=False
+    )
+    assert isinstance(confirm_dlg.btn_cancel, widgets.SmoothButton)
+    assert isinstance(confirm_dlg.btn_confirm, widgets.SmoothButton)
+    confirm_dlg.show()
+    qapp.processEvents()
+    _, _, cancel_border, cancel_w = confirm_dlg.btn_cancel._resolve_surface_style()
+    assert cancel_border.name().lower() == "#94a3b8"
+    assert cancel_w == 1.0
+    confirm_dlg.close()

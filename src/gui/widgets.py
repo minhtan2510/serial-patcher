@@ -14,7 +14,6 @@ from PyQt6.QtWidgets import (
     QFormLayout,
     QFrame,
     QGraphicsDropShadowEffect,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -175,6 +174,155 @@ def format_log_line(line: str, width_cols: int = 64) -> str:
     return f'<span style="color: #0f172a;">{escaped_body}</span>'
 
 
+def paint_rounded_surface(
+    painter: QPainter,
+    rect: QRect,
+    radius: float,
+    fill: QColor,
+    border: QColor | None = None,
+    border_width: float = 1.0,
+) -> None:
+    """
+    @brief Paint a subpixel-aligned, anti-aliased rounded rectangle surface and optional border.
+    @param painter Active QPainter instance.
+    @param rect Widget bounding rectangle.
+    @param radius Corner radius in logical pixels.
+    @param fill Background fill color (transparent skips fill).
+    @param border Optional border color.
+    @param border_width Stroke width in logical pixels.
+    """
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    brush = QBrush(fill) if fill.alpha() > 0 else Qt.BrushStyle.NoBrush
+    if border is not None and border_width > 0.0:
+        inset = max(0.75, border_width / 2.0 + 0.25)
+        adj_radius = max(1.0, radius - (inset - 0.5))
+        box = QRectF(
+            rect.left() + inset,
+            rect.top() + inset,
+            rect.width() - 2.0 * inset,
+            rect.height() - 2.0 * inset,
+        )
+        pen = QPen(
+            border,
+            border_width,
+            Qt.PenStyle.SolidLine,
+            Qt.PenCapStyle.RoundCap,
+            Qt.PenJoinStyle.RoundJoin,
+        )
+        painter.setPen(pen)
+        painter.setBrush(brush)
+        painter.drawRoundedRect(box, adj_radius, adj_radius)
+    elif fill.alpha() > 0:
+        inset = 0.5
+        box = QRectF(
+            rect.left() + inset,
+            rect.top() + inset,
+            rect.width() - 2.0 * inset,
+            rect.height() - 2.0 * inset,
+        )
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(brush)
+        painter.drawRoundedRect(box, radius, radius)
+    painter.restore()
+
+
+class SmoothButton(QPushButton):
+    """
+    @brief QPushButton subclass that paints subpixel anti-aliased rounded surfaces and borders.
+    """
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(text, parent)
+        self._hovered = False
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def hideEvent(self, event):
+        self._hovered = False
+        super().hideEvent(event)
+
+    def _resolve_surface_style(self) -> tuple[float, QColor, QColor | None, float]:
+        """
+        @brief Resolve corner radius, background fill, border color, and stroke width by button state.
+        @return Tuple of (radius, fill_color, border_color, border_width).
+        """
+        name = self.objectName()
+        enabled = self.isEnabled()
+        hovered = enabled and (self._hovered or self.underMouse())
+        pressed = enabled and self.isDown()
+        focused = enabled and self.hasFocus()
+
+        if name == "btn_scan":
+            if not enabled:
+                return 8.0, QColor("#f8fafc"), QColor("#e2e8f0"), 1.0
+            if hovered or pressed:
+                return 8.0, QColor("#f1f5f9"), QColor("#94a3b8"), 1.0
+            return 8.0, QColor("#f8fafc"), QColor("#cbd5e1"), 1.0
+
+        if name == "btn_patch":
+            if not enabled:
+                return 8.0, QColor("#f8fafc"), QColor("#e2e8f0"), 1.0
+            if str(self.property("secondary")).lower() == "true":
+                if hovered or pressed:
+                    return 8.0, QColor("#f1f5f9"), QColor("#94a3b8"), 1.0
+                return 8.0, QColor("#ffffff"), QColor("#cbd5e1"), 1.0
+            if pressed:
+                return 8.0, QColor("#1e40af"), None, 0.0
+            if hovered:
+                return 8.0, QColor("#1d4ed8"), None, 0.0
+            return 8.0, QColor("#2563eb"), None, 0.0
+
+        if name == "btn_restore":
+            if not enabled:
+                return 8.0, QColor("#f8fafc"), QColor("#e2e8f0"), 1.0
+            if hovered or pressed:
+                return 8.0, QColor("#f1f5f9"), QColor("#cbd5e1"), 1.0
+            return 8.0, QColor("#f8fafc"), QColor("#e2e8f0"), 1.0
+
+        if name in ("btn_reset", "btn_settings"):
+            if not enabled:
+                return 6.0, QColor(0, 0, 0, 0), QColor("#f1f5f9"), 1.0
+            if hovered or pressed:
+                return 6.0, QColor("#f1f5f9"), QColor("#cbd5e1"), 1.0
+            return 6.0, QColor("#f8fafc"), QColor("#e2e8f0"), 1.0
+
+        if name == "btn_dialog_cancel":
+            if not enabled:
+                return 8.0, QColor("#f8fafc"), QColor("#e2e8f0"), 1.0
+            if hovered or pressed or focused:
+                fill = QColor("#f8fafc") if (hovered or pressed) else QColor("#ffffff")
+                return 8.0, fill, QColor("#94a3b8"), 1.0
+            return 8.0, QColor("#ffffff"), QColor("#cbd5e1"), 1.0
+
+        if name == "btn_dialog_confirm":
+            if not enabled:
+                return 8.0, QColor("#f8fafc"), QColor("#e2e8f0"), 1.0
+            if pressed:
+                return 8.0, QColor("#1e40af"), None, 0.0
+            if hovered or focused:
+                return 8.0, QColor("#1d4ed8"), None, 0.0
+            return 8.0, QColor("#2563eb"), None, 0.0
+
+        return 8.0, QColor("#ffffff"), QColor("#cbd5e1"), 1.0
+
+    def paintEvent(self, event):
+        radius, fill, border, border_width = self._resolve_surface_style()
+        painter = QPainter(self)
+        paint_rounded_surface(painter, self.rect(), radius, fill, border, border_width)
+        painter.end()
+        super().paintEvent(event)
+
+
 class AnimatedToggle(QWidget):
     """
     @brief Hardware-accelerated modern pill toggle switch with 60fps sliding animation.
@@ -321,6 +469,8 @@ class PortComboBox(QComboBox):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._hovered = False
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setItemDelegate(PortItemDelegate(self))
         self.view().setMouseTracking(True)
 
@@ -341,24 +491,53 @@ class PortComboBox(QComboBox):
             container.setWindowFlags(Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
             container.setStyleSheet("background: transparent; border: none;")
 
+    def enterEvent(self, event):
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def hideEvent(self, event):
+        self._hovered = False
+        super().hideEvent(event)
+
     def showPopup(self):
         container = self.view().parentWidget()
         if container:
             container.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
             container.setStyleSheet("background: transparent; border: none;")
         super().showPopup()
+        self.update()
+
+    def hidePopup(self):
+        super().hidePopup()
+        self.update()
 
     def mouseDoubleClickEvent(self, event):
         self.doubleClicked.emit()
         super().mouseDoubleClickEvent(event)
 
     def paintEvent(self, event):
+        is_enabled = self.isEnabled()
+        is_active = is_enabled and (self._hovered or self.underMouse() or self.view().isVisible())
+        fill = QColor("#f1f5f9") if is_active else QColor("#f8fafc")
+        border = QColor("#e2e8f0") if not is_enabled else (QColor("#94a3b8") if is_active else QColor("#cbd5e1"))
+        border_w = 1.0
+
+        bg_painter = QPainter(self)
+        paint_rounded_surface(bg_painter, self.rect(), 8.0, fill, border, border_w)
+        bg_painter.end()
+
         super().paintEvent(event)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(
             QPen(
-                QColor("#64748b"),
+                QColor("#475569") if is_active else QColor("#64748b"),
                 1.8,
                 Qt.PenStyle.SolidLine,
                 Qt.PenCapStyle.RoundCap,
@@ -442,13 +621,41 @@ class SettingCheckBox(QCheckBox):
         p.drawText(text_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), self.text())
 
 
+class _BackdropOverlay(QWidget):
+    """
+    @brief Semi-transparent dimmed backdrop widget covering the parent's client area.
+    """
+
+    def __init__(self, parent, on_click):
+        super().__init__(parent)
+        self._on_click = on_click
+        self.setGeometry(parent.rect())
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(15, 23, 42, 90))
+        p.drawRoundedRect(QRectF(self.rect()), 12.0, 12.0)
+
+    def mousePressEvent(self, event):
+        if self._on_click:
+            self._on_click()
+
+
 class PreferencesDialog(QDialog):
     """
-    @brief Modal preferences dialog for Hardware Pin Mapping, Port Filter, and System Startup.
+    @brief Modal frameless preferences dialog for Hardware Pin Mapping, Port Filter, and System Startup.
     """
     def __init__(self, parent=None, config=None, current_driver="", current_port=""):
         super().__init__(parent)
+        self._overlay = _BackdropOverlay(parent, self.reject) if parent is not None else None
         self.setWindowTitle("Settings")
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setModal(True)
+
         raw_cfg = dict(config or DEFAULT_CONFIG)
         raw_filters = raw_cfg.get("port_filters")
         merged_filters = dict(DEFAULT_CONFIG["port_filters"])
@@ -468,24 +675,68 @@ class PreferencesDialog(QDialog):
         self._build_ui()
         self.layout().activate()
         hint = self.sizeHint()
-        self.setFixedSize(max(490, hint.width()), hint.height())
+        self.setFixedSize(max(500, hint.width()), hint.height())
+
+        if parent is not None:
+            center = parent.mapToGlobal(parent.rect().center())
+            self.move(center.x() - self.width() // 2, center.y() - self.height() // 2)
+
+    def _add_section_header(self, layout: QVBoxLayout, text: str):
+        """
+        @brief Add a compact uppercase section label to the preferences card.
+        @param layout Target card layout.
+        @param text Section header string.
+        """
+        lbl = QLabel(text, self.card)
+        lbl.setObjectName("preferences_section_title")
+        layout.addWidget(lbl)
+
+    def _add_divider(self, layout: QVBoxLayout):
+        """
+        @brief Add a thin horizontal divider between settings sections.
+        @param layout Target card layout.
+        """
+        divider = QFrame(self.card)
+        divider.setObjectName("preferences_divider")
+        divider.setFixedHeight(1)
+        layout.addWidget(divider)
 
     def _build_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(12)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(20, 20, 20, 20)
+        outer.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        grp_pins = QGroupBox("Hardware Pin Role Mapping")
-        pin_layout = QFormLayout(grp_pins)
-        pin_layout.setContentsMargins(14, 12, 14, 12)
-        pin_layout.setSpacing(10)
+        self.card = QFrame(self)
+        self.card.setObjectName("preferences_card")
+        self.card.setFixedWidth(460)
+
+        shadow = QGraphicsDropShadowEffect(self.card)
+        shadow.setBlurRadius(24)
+        shadow.setOffset(0, 6)
+        shadow.setColor(QColor(15, 23, 42, 45))
+        self.card.setGraphicsEffect(shadow)
+
+        card_layout = QVBoxLayout(self.card)
+        card_layout.setContentsMargins(22, 20, 22, 18)
+        card_layout.setSpacing(12)
+
+        self.lbl_title = QLabel("Settings", self.card)
+        self.lbl_title.setObjectName("preferences_title")
+        card_layout.addWidget(self.lbl_title)
+
+        # Section 1: Hardware Pin Role Mapping
+        self._add_section_header(card_layout, "HARDWARE PIN ROLE MAPPING")
+        pin_layout = QFormLayout()
+        pin_layout.setContentsMargins(0, 2, 0, 2)
+        pin_layout.setHorizontalSpacing(16)
+        pin_layout.setVerticalSpacing(8)
         pin_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
 
-        self.cmb_dtr = PortComboBox(self)
+        self.cmb_dtr = PortComboBox(self.card)
         self.cmb_dtr.setFixedWidth(110)
         self.cmb_dtr.addItems(["Reset", "Boot"])
 
-        self.cmb_rts = PortComboBox(self)
+        self.cmb_rts = PortComboBox(self.card)
         self.cmb_rts.setFixedWidth(110)
         self.cmb_rts.addItems(["Boot", "Reset"])
 
@@ -501,11 +752,14 @@ class PreferencesDialog(QDialog):
 
         pin_layout.addRow("DTR Line:", self.cmb_dtr)
         pin_layout.addRow("RTS Line:", self.cmb_rts)
-        layout.addWidget(grp_pins)
+        card_layout.addLayout(pin_layout)
 
-        grp_filter = QGroupBox("Port Filter")
-        filter_layout = QHBoxLayout(grp_filter)
-        filter_layout.setContentsMargins(14, 12, 14, 12)
+        self._add_divider(card_layout)
+
+        # Section 2: Port Filter
+        self._add_section_header(card_layout, "PORT FILTER")
+        filter_layout = QHBoxLayout()
+        filter_layout.setContentsMargins(0, 2, 0, 2)
         filter_layout.setSpacing(14)
 
         port_filters = self.config.get("port_filters", DEFAULT_CONFIG["port_filters"])
@@ -538,12 +792,14 @@ class PreferencesDialog(QDialog):
         filter_layout.addWidget(self.chk_filter_serial)
         filter_layout.addStretch()
         self._sync_filter_checkbox_states()
+        card_layout.addLayout(filter_layout)
 
-        layout.addWidget(grp_filter)
+        self._add_divider(card_layout)
 
-        grp_startup = QGroupBox("System Startup")
-        startup_layout = QVBoxLayout(grp_startup)
-        startup_layout.setContentsMargins(14, 12, 14, 12)
+        # Section 3: System Startup
+        self._add_section_header(card_layout, "SYSTEM STARTUP")
+        startup_layout = QVBoxLayout()
+        startup_layout.setContentsMargins(0, 2, 0, 2)
         startup_layout.setSpacing(4)
 
         self.chk_autostart = SettingCheckBox("Start Minimized on Boot")
@@ -554,29 +810,58 @@ class PreferencesDialog(QDialog):
             initial_autostart = self.parent()._is_autostart_enabled()
         self.chk_autostart.setChecked(initial_autostart)
         startup_layout.addWidget(self.chk_autostart)
-        layout.addWidget(grp_startup)
+        card_layout.addLayout(startup_layout)
+
+        card_layout.addSpacing(4)
 
         act_row = QHBoxLayout()
+        act_row.setContentsMargins(0, 0, 0, 0)
         act_row.setSpacing(8)
         act_row.addStretch()
 
-        self.btn_cancel = QPushButton("Cancel")
-        self.btn_cancel.setStyleSheet(
-            "background: transparent; color: #334155; font-size: 12px; font-weight: normal; "
-            "border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 12px;"
-        )
+        self.btn_cancel = SmoothButton("Cancel", self.card)
+        self.btn_cancel.setObjectName("btn_dialog_cancel")
+        self.btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_cancel.clicked.connect(self.reject)
         act_row.addWidget(self.btn_cancel)
 
-        self.btn_save = QPushButton("Save Settings")
-        self.btn_save.setStyleSheet(
-            "background-color: #2563eb; color: #ffffff; font-weight: bold; "
-            "font-size: 12px; border: none; border-radius: 6px; padding: 5px 14px;"
-        )
+        self.btn_save = SmoothButton("Save Settings", self.card)
+        self.btn_save.setObjectName("btn_dialog_confirm")
+        self.btn_save.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_save.setDefault(True)
+        self.btn_save.setAutoDefault(True)
         self.btn_save.clicked.connect(self._save_and_accept)
         act_row.addWidget(self.btn_save)
 
-        layout.addLayout(act_row)
+        card_layout.addLayout(act_row)
+        outer.addWidget(self.card)
+
+    def showEvent(self, event):
+        """
+        @brief Show and raise the dimmed backdrop overlay when the modal opens.
+        """
+        if self._overlay is not None and self.parent() is not None:
+            self._overlay.setGeometry(self.parent().rect())
+            self._overlay.show()
+            self._overlay.raise_()
+        super().showEvent(event)
+
+    def done(self, result: int):
+        """
+        @brief Dismiss and clean up the backdrop overlay when the dialog closes.
+        @param result Qt dialog result code.
+        """
+        if self._overlay is not None:
+            self._overlay.hide()
+            self._overlay.deleteLater()
+            self._overlay = None
+        super().done(result)
+
+    def mousePressEvent(self, event):
+        if not self.card.geometry().contains(event.pos()):
+            self.reject()
+            return
+        super().mousePressEvent(event)
 
     def _on_dtr_changed(self, idx: int):
         self.cmb_rts.blockSignals(True)
@@ -675,29 +960,6 @@ class CustomTitleBar(QFrame):
         super().mouseReleaseEvent(event)
 
 
-class _BackdropOverlay(QWidget):
-    """
-    @brief Semi-transparent dimmed backdrop widget covering the parent's client area.
-    """
-
-    def __init__(self, parent, on_click):
-        super().__init__(parent)
-        self._on_click = on_click
-        self.setGeometry(parent.rect())
-        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(15, 23, 42, 90))
-        p.drawRoundedRect(QRectF(self.rect()), 12.0, 12.0)
-
-    def mousePressEvent(self, event):
-        if self._on_click:
-            self._on_click()
-
-
 class ConfirmDialog(QDialog):
     """
     @brief Minimalist frameless confirmation dialog with dimmed parent overlay.
@@ -771,13 +1033,13 @@ class ConfirmDialog(QDialog):
         btn_row.setSpacing(8)
         btn_row.addStretch()
 
-        self.btn_cancel = QPushButton(cancel_text, self.card)
+        self.btn_cancel = SmoothButton(cancel_text, self.card)
         self.btn_cancel.setObjectName("btn_dialog_cancel")
         self.btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_cancel.clicked.connect(self.reject)
         btn_row.addWidget(self.btn_cancel)
 
-        self.btn_confirm = QPushButton(confirm_text, self.card)
+        self.btn_confirm = SmoothButton(confirm_text, self.card)
         self.btn_confirm.setObjectName("btn_dialog_confirm")
         self.btn_confirm.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_confirm.clicked.connect(self.accept)

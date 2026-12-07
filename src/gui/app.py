@@ -57,6 +57,7 @@ from widgets import (
     CustomTitleBar,
     PortComboBox,
     PreferencesDialog,
+    SmoothButton,
     format_log_line,
     split_step_status,
 )
@@ -207,7 +208,7 @@ class UARTShieldApp(QWidget):
         self.combo_ports.doubleClicked.connect(self._copy_port_to_clipboard)
         port_row.addWidget(self.combo_ports, stretch=1)
 
-        self.btn_scan = QPushButton("↻")
+        self.btn_scan = SmoothButton("↻")
         self.btn_scan.setObjectName("btn_scan")
         self.btn_scan.setFixedSize(34, 34)
         self.btn_scan.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -262,13 +263,13 @@ class UARTShieldApp(QWidget):
         actions = QHBoxLayout()
         actions.setSpacing(10)
 
-        self.btn_patch = QPushButton("Patch Driver")
+        self.btn_patch = SmoothButton("Patch Driver")
         self.btn_patch.setObjectName("btn_patch")
         self.btn_patch.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_patch.clicked.connect(lambda: self.patch_driver(force=False))
         actions.addWidget(self.btn_patch, stretch=7)
 
-        self.btn_restore = QPushButton("Restore")
+        self.btn_restore = SmoothButton("Restore")
         self.btn_restore.setObjectName("btn_restore")
         self.btn_restore.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_restore.clicked.connect(self.restore_driver)
@@ -332,7 +333,7 @@ class UARTShieldApp(QWidget):
         ftr.addWidget(self.lbl_footer)
         ftr.addStretch()
 
-        self.btn_reset = QPushButton("Reset Device")
+        self.btn_reset = SmoothButton("Reset Device")
         self.btn_reset.setObjectName("btn_reset")
         self.btn_reset.setToolTip("Pulse DTR/RTS lines to trigger hardware reset on target MCU (Ctrl+T)")
         self.btn_reset.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -341,7 +342,7 @@ class UARTShieldApp(QWidget):
 
         ftr.addSpacing(6)
 
-        self.btn_settings = QPushButton("Settings")
+        self.btn_settings = SmoothButton("Settings")
         self.btn_settings.setObjectName("btn_settings")
         self.btn_settings.setToolTip("Hardware Pin Mapping (DTR/RTS) and Preferences (Ctrl+,)")
         self.btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
