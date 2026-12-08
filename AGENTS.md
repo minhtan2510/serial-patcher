@@ -128,7 +128,8 @@ sudo ./src/core/uart_kernel_patch.sh restore cp210x -y
 3. **Settings & Port Filter Guard**:
    - `PreferencesDialog` enforces at least one checked port filter (`USB`, `ACM`, `Serial`): when only one filter remains checked, it is disabled/dimmed (`setEnabled(False)`) and `PreferencesDialog._on_filter_toggled()` also guards against programmatic unchecking.
 4. **Anti-Aliased `QPainter` Controls, Slate Hover Palette & Frameless Modals**:
-   - `SmoothButton` and `PortComboBox` (`src/gui/widgets.py`) paint rounded surfaces and borders directly in `paintEvent()` via `paint_rounded_surface()` with subpixel inset, ending the background `QPainter` (`painter.end()`) before calling `super().paintEvent(event)`.
+   - `SmoothButton`, `PortComboBox`, and `StatusPill` (`src/gui/widgets.py`) paint rounded surfaces and borders directly in `paintEvent()` via `paint_rounded_surface()` with subpixel inset, ending the background `QPainter` (`painter.end()`) before calling `super().paintEvent(event)`.
+   - Keep `StatusPill` on `BORDER_WIDTH = 0.75`, `CORNER_RADIUS = 10.0`, and shared `status_badge_palette()` (`src/gui/styles.py`, Emerald/Amber `100/300/800`) over transparent QSS borders so corners stay smooth without thick `1px` QSS strokes.
    - In `src/gui/styles.py`, keep `background-color: transparent; border: 1px solid transparent; outline: none;` on `QComboBox` and `SmoothButton` selectors (rather than `border: none;` on bordered controls) so padding/sizeHint remain unchanged while Qt6 QSS does not overdraw aliased borders or dotted focus outlines.
    - Do **not** use bright blue (`#3b82f6`) hover/focus borders on outlined buttons or `PortComboBox`; keep hover/focus unified on the neutral Slate palette (`#f1f5f9` fill, `#94a3b8` `1.0px` border) matching `Restore`, reserving `#2563eb` for primary CTAs and checked checkboxes.
    - Keep all modal dialogs (`PreferencesDialog`, `ConfirmDialog`) on the shared frameless rounded-card + `_BackdropOverlay` + flat `#e2e8f0` divider pattern (no native OS window chrome or `QGroupBox`).
@@ -137,6 +138,7 @@ sudo ./src/core/uart_kernel_patch.sh restore cp210x -y
    - Format driver names via `_format_driver_name()` (e.g., `CP210x`, `CDC_ACM`) and separate fields with middle dot `·` across the tray status row, `Switch Port` submenu, and tooltip.
    - Do not attach icons to checkable `Switch Port` submenu actions (avoids conflicting with Qt/GNOME AppIndicator radio indicators), and keep `icon.addPixmap(pixmap, QIcon.Mode.Disabled)` in `make_status_dot_icon()` so disabled status rows retain vibrant colors.
    - Never call `QSystemTrayIcon.showMessage()` (on Ubuntu GNOME `ubuntu-appindicators`, it switches `StatusNotifierItem` to `NeedsAttention` and replaces the tray icon with `dialog-information` blue `i` or `dialog-warning` red/orange icon); keep tray quick actions (`Block Reset Pin`, `Trigger Reset`) silent.
+   - Keep snapshot deduplication (`_tray_last_snapshot`, `_tray_switch_last_snapshot`) in `_update_tray()` and `_update_tray_switch_menu()` so idle `8s`/`12s` refresh ticks never clear/rebuild menus or emit redundant DBus updates.
 6. **Sysfs Test Isolation**:
    - Any GUI or unit test touching `/sys/module/<driver>/parameters/disable_dtr_rts` must mock `builtins.open` (e.g., raising `PermissionError` for the `pkexec` fallback path or redirecting to `tmp_path`) so running tests on a patched host never mutates live kernel sysfs parameters.
 7. **Kernel Sysfs `trigger_reset` & Real `kbuild` Verification**:
@@ -146,3 +148,9 @@ sudo ./src/core/uart_kernel_patch.sh restore cp210x -y
 8. **Concise Activity Log & Scrollbar-Invariant `[OK]` Alignment**:
    - Keep Activity Log concise, without timestamps, using the 5 unified short tags (`[RUN]`, `[OK]`, `[ERR]`, `[WARN]`, `[INFO]`): 1 line per quick action (Reset, Toggle, Settings, Autostart), short numbered steps (`[1/4]..[4/4]`, `[1/3]..[3/3]`) for Patch/Restore, and no redundant warning line on cancel.
    - In `UARTShieldApp.log()`, compute `tab_x` using scrollbar-reserved width (never raw `viewport().width()`, which shrinks by 6px when the vertical scrollbar appears and shifts `[OK]` badges mid-log). In `uart_kernel_patch.sh`, align CLI step `[OK]` badges with `printf "  %-40s ..."`.
+9. **Async Port-Lock Probing & Self-Pipe Hotplug**:
+   - Always keep `timeout=1.5` on `fuser` in `scanner.check_port_lock()` and run it off the UI thread via `PortLockWorker` (`request_id` + current-port check to drop stale results), waiting for running lock workers in `closeEvent()`.
+   - Keep `UdevHotplugMonitor` (`src/gui/workers.py`) on a non-blocking `os.pipe()` wakeup fd paired with `select([self._sock, self._wake_r])` for zero idle wakeups; `stop()` writes to `_wake_w` only and lets `run()`'s `finally` block close the socket and pipe fds on its own thread.
+10. **Release Versioning & Binary Smoke Check**:
+    - When bumping the app version, update `APP_VERSION` in `src/gui/constants.py` only — do **not** modify `APP_VERSION="2.0"` in `src/core/uart_kernel_patch.sh` (that is the DKMS package version).
+    - Merge releases to `main` via `git merge --ff-only`, tag with an annotated tag (`git tag -a vX.Y -m "Serial Patcher vX.Y"`), and smoke-check the PyInstaller binary using `test -x ./Serial_Patcher && (./Serial_Patcher --internal-fetch 2>&1 || true) | grep -q "Usage:"` (`--internal-fetch` without args exits with code `2`).
