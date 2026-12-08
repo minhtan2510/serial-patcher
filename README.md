@@ -9,7 +9,7 @@
 
 When opening a serial port on Linux, the kernel and userspace libraries (PySerial, QtSerialPort, ROS, gimbal tools) automatically assert **DTR/RTS** lines (pulling them LOW / 0V). On microcontrollers (STM32, ESP32, Arduino) and drone gimbals (Gremsy), `DTR` is hardwired to the hardware `RESET`/`NRST` pin, triggering continuous device reboots upon connect.
 
-**Serial Patcher** (`v2.1`) solves this at the kernel level by applying an out-of-tree **Deep Patch** to Linux serial drivers (installed cleanly into `updates/serial-patcher/` with DKMS auto-rebuild and `/etc/modprobe.d/` reboot persistence). It exposes a live runtime parameter (`disable_dtr_rts`) under `/sys/module/<driver>/parameters/`, allowing you to lock reset pins HIGH (3.3V) with 1 click without reconnecting USB or recompiling.
+**Serial Patcher** (`v2.2`) solves this at the kernel level by applying an out-of-tree **Deep Patch** to Linux serial drivers (installed cleanly into `updates/serial-patcher/` with DKMS auto-rebuild and `/etc/modprobe.d/` reboot persistence). It exposes a live runtime parameter (`disable_dtr_rts`) under `/sys/module/<driver>/parameters/` to lock reset pins HIGH (3.3V) with 1 click without reconnecting USB or recompiling, plus a per-port sysfs `trigger_reset` interface (`/sys/class/tty/<tty>/device/trigger_reset`) for pulsing `DTR`/`RTS` even when a port is locked by another application.
 
 ---
 
@@ -18,7 +18,8 @@ When opening a serial port on Linux, the kernel and userspace libraries (PySeria
 - **Standalone Single Binary**: Self-contained ELF executable (`Serial_Patcher`). Zero setup required — runs on Ubuntu 22.04 / 24.04 and Debian 12 without pre-installed Python or PyQt6.
 - **System Tray Companion**: Minimizes silently to system tray. Features a 2-line device/status header with Soft Halo Ring color dots, a **Switch Port** submenu for multi-device setups, and instant **Block Reset Pin** toggling via direct sysfs write (`<1ms`, with `pkexec` fallback).
 - **DKMS & Reboot Persistence**: Automatically rebuilds patched modules on kernel updates via DKMS and persists `disable_dtr_rts` state across reboots via `/etc/modprobe.d/`.
-- **Ultra-Low Overhead**: 0 subprocess spawns in background, 0.00% idle CPU utilization, and sub-millisecond hardware scans via pure Linux sysfs/udev cache.
+- **Ultra-Low Overhead**: Zero-wakeup self-pipe Netlink hotplug (`UdevHotplugMonitor`), non-blocking async port-lock checks (`PortLockWorker` with `1.5s` `fuser` timeout), snapshot-deduplicated System Tray updates, and sub-millisecond hardware scans via pure Linux sysfs/udev cache.
+- **Locked-Port Hardware Reset**: Sends deliberate hardware reset pulses via kernel sysfs (`trigger_reset` on `cp210x`, `ch341`, `ftdi_sio`, `pl2303`) even while `/dev/ttyUSB*` is exclusively locked (`TIOCEXCL`) by another application, falling back to `ioctl` when needed.
 - **Live On/Off Toggle**: Switch between **Protected Mode** (DTR held HIGH) and **Flash/Bootloader Mode** (DTR asserts normally) instantly.
 - **Safe Kernel Module Lifecycle**: Clean unbind/bind, `updates/serial-patcher/` isolation, and one-click restore to official Ubuntu/Debian stock driver.
 
@@ -96,12 +97,12 @@ LinuxUART/
         ├── main.py           # Entry point, IPC, internal CLI helpers
         ├── gui.py            # Backwards-compatible entry wrapper
         ├── app.py            # Unified 2-card UI & state machine (`580x540`)
-        ├── widgets.py        # SmoothButton, AnimatedToggle, PortComboBox, SettingCheckBox, PreferencesDialog, ConfirmDialog, CustomTitleBar
+        ├── widgets.py        # SmoothButton, StatusPill, paint_rounded_surface, AnimatedToggle, PortComboBox, SettingCheckBox, PreferencesDialog, ConfirmDialog, CustomTitleBar
         ├── scanner.py        # Pure sysfs/udev scanner & netlink parser
-        ├── workers.py        # CommandWorker, BatchCommandWorker, ResetWorker, UdevHotplugMonitor
+        ├── workers.py        # CommandWorker, BatchCommandWorker, ResetWorker, PortLockWorker, UdevHotplugMonitor
         ├── tray.py           # HiDPI tray & status dot icon renderer + autostart manager
         ├── styles.py         # Unified Light Mode QSS & status badge helpers
-        └── constants.py      # App metadata (v2.1), paths & config persistence
+        └── constants.py      # App metadata (v2.2), paths & config persistence
 ```
 
 ---
@@ -128,6 +129,8 @@ The **5-Layer Deep Patch** intervenes directly inside the kernel driver:
 3. **IOCTL Filter**: Intercepts `ioctl(TIOCMSET)` to strip `TIOCM_DTR` and `TIOCM_RTS` bits from userspace requests.
 4. **Kernel Callback Override**: Neutralizes `.dtr_rts()` driver callbacks.
 5. **Flow Control Safeguard**: Prevents `set_termios` from re-asserting modem control lines.
+
+In addition, the 4 USB-serial drivers (`cp210x`, `ch341`, `ftdi_sio`, `pl2303`) expose write-only `/sys/class/tty/<tty>/device/trigger_reset` (udev `0222`) so hardware resets can be triggered directly from the kernel even while another application holds the port open.
 
 ---
 

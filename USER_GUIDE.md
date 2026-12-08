@@ -29,6 +29,8 @@ Double-click `Serial_Patcher` or run in terminal:
 
 ### Step 3: Trigger Hardware Reset (Deliberate)
 - Click **Reset Device** (or right-click the System Tray icon → **Trigger Reset**) to send a manual reset pulse to the device.
+- Patched USB-serial drivers (`cp210x`, `ch341`, `ftdi_sio`, `pl2303`) support resetting via kernel sysfs `trigger_reset` even while another application holds the port open (`TIOCEXCL`), without disabling `PATCH ACTIVE` or prompting for a password.
+- *(If you patched a driver in `v2.0`/`v2.1` and see a busy-port hint, right-click **Patch Driver** → **Force Rebuild Driver** once to enable sysfs `trigger_reset`.)*
 
 ### Step 4: Restore Original Driver
 - Click **Restore Original Driver (<driver>)** (or **Restore**) to revert to the factory Linux kernel driver at any time.

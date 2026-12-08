@@ -100,16 +100,19 @@ ps -p "$(fuser /dev/ttyUSB0 2>/dev/null | awk '{print $1}')" -o pid,comm
 ## 5. Hardware Reset Does Nothing or Enters Bootloader Mode
 
 ### Symptoms
-- Clicking **Reset Device** (`Ctrl+T`) fails, logs `[ERROR] Hardware reset failed: ...`, or puts an MCU into bootloader mode instead of normal run mode.
+- Clicking **Reset Device** (`Ctrl+T`) fails, logs `[ERR] Reset <port>: ...` (or `[INFO] Port busy — rebuild driver for sysfs reset`), or puts an MCU into bootloader mode instead of normal run mode.
 
 ### Possible Causes
-- Current user lacks write permission to `/dev/ttyUSB*` / `/dev/ttyACM*` (not in `dialout` group).
+- Current user lacks write permission to `/sys/class/tty/<tty>/device/trigger_reset` or `/dev/ttyUSB*` / `/dev/ttyACM*` (udev rule not reloaded or user not in `dialout` group).
+- Driver was patched on an older release (`v2.0` / `v2.1`) before sysfs `trigger_reset` existed, and another process currently holds the port (`EBUSY` on `ioctl`).
+- The active adapter uses `cdc_acm` (which intentionally excludes kernel sysfs `trigger_reset` and uses `ioctl`).
 - **Pin Mapping** (`dtr_role` / `rts_role`) does not match the board's wiring.
-- `ResetWorker` could not temporarily write `"N"` to `/sys/module/<driver>/parameters/disable_dtr_rts` (and `pkexec tee` was cancelled or failed).
+- On the `ioctl` fallback path, `ResetWorker` could not temporarily write `"N"` to `/sys/module/<driver>/parameters/disable_dtr_rts` (and `pkexec tee` was cancelled or failed).
 
 ### Diagnosis
-Check port permissions and user groups:
+Check sysfs `trigger_reset` presence/permissions, port permissions, and user groups:
 ```bash
+ls -l /sys/class/tty/ttyUSB0/device/trigger_reset 2>/dev/null
 ls -l /dev/ttyUSB0
 groups
 ```
@@ -119,7 +122,8 @@ cat /sys/module/<driver>/parameters/disable_dtr_rts
 ```
 
 ### Solution
-- Add your user to `dialout` (re-login required):
+- If resetting a locked `ttyUSB*` port reports `Port busy — rebuild driver for sysfs reset`, right-click **Patch Driver** → **Force Rebuild Driver** (or run `sudo ./src/core/uart_kernel_patch.sh patch <driver> -y`) so the kernel driver exposes `/sys/class/tty/<tty>/device/trigger_reset` (`0222`).
+- For `cdc_acm` (`ttyACM*`) or stock drivers, close the application holding the port before resetting, or add your user to `dialout` (re-login required):
   ```bash
   sudo usermod -aG dialout "$USER"
   ```
@@ -130,7 +134,7 @@ cat /sys/module/<driver>/parameters/disable_dtr_rts
 ## 6. `pkexec` Authentication Cancelled or Fails
 
 ### Symptoms
-- Log shows `[CANCEL] ... cancelled by user.` (exit code `126` or `127`) or `Failed (exit code ...)`.
+- Core operation aborts quietly with status bar message `Cancelled` (when polkit returns exit code `126` or `127`) or logs `[ERR] ... Failed (exit code ...)`.
 
 ### Possible Causes
 - The polkit authentication dialog was dismissed (`126`) or `pkexec` was unavailable (`127`).

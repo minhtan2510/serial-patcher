@@ -1,7 +1,7 @@
 # Project Memory & Architecture Context
 
 ## 1. Project Overview & Core Stack
-* **Repository:** `LinuxUART` — **Serial Patcher** (`v2.1`, Linux USB-UART DTR/RTS Reset Shield).
+* **Repository:** `LinuxUART` — **Serial Patcher** (`v2.2`, Linux USB-UART DTR/RTS Reset Shield).
 * **Core Problem:** Linux kernel and userspace serial libraries (PySerial, QtSerialPort, Gimbal GUIs) automatically assert `DTR`/`RTS` (driving them LOW / 0V) on connect. On gimbals (Gremsy) and microcontrollers (STM32, ESP32, Arduino), `DTR` is hardwired to the MCU hardware `NRST`/`RESET` line, causing continuous resets upon connection.
 * **Architecture:**
   - **Entry Points:** Standalone executable [`Serial_Patcher`](file:///home/minhtan/Desktop/Script/LinuxUART/Serial_Patcher) in root for end-users, or developer launcher [`scripts/run.sh`](file:///home/minhtan/Desktop/Script/LinuxUART/scripts/run.sh) (invoking [`src/gui/main.py`](file:///home/minhtan/Desktop/Script/LinuxUART/src/gui/main.py)).
@@ -360,6 +360,23 @@
   - Standardized all bordered controls and hover/focus states on a unified neutral Slate palette (`#f1f5f9` hover fill, `#94a3b8` `1.0px` hover/focus border) matching `Restore`.
 * **Consequences:** Crisp, artifact-free rounded corners across all controls and complete visual parity between the main window, `PreferencesDialog`, and `ConfirmDialog`.
 
+### [2026-12-07..08] ADR-32: Kernel Sysfs `trigger_reset`, Silent GNOME Tray, Concise Log & `StatusPill` (`v2.2`)
+* **Context:** Users needed deliberate hardware reset even when `/dev/ttyUSB*` is exclusively locked (`TIOCEXCL`) by another app, Ubuntu GNOME `ubuntu-appindicators` replaced the tray icon with `dialog-information`/`dialog-warning` whenever `showMessage()` triggered `NeedsAttention`, verbose timestamped logs clutter-shifted `[OK]` badges when the `6px` scrollbar appeared, and the `PATCH ACTIVE` status badge needed stronger contrast with a thinner border.
+* **Decision:**
+  - Exposed write-only `/sys/class/tty/<tty>/device/trigger_reset` (`DEVICE_ATTR_WO(trigger_reset)` in C + udev `0222` permission) on `cp210x`, `ch341`, `ftdi_sio`, and `pl2303` (`cdc_acm` excluded), with `ResetWorker` trying sysfs first before falling back to `ioctl` + `EBUSY` rebuild hint.
+  - Kept all System Tray quick actions silent (no `QSystemTrayIcon.showMessage()`).
+  - Simplified Activity Log to 5 concise tags (`[RUN]`, `[OK]`, `[ERR]`, `[WARN]`, `[INFO]`) without timestamps and computed `tab_x` with scrollbar-reserved width so `[OK]` columns stay aligned across the scrollbar threshold.
+  - Introduced `StatusPill(QLabel)` (`0.75px` anti-aliased `QPainter` border) and `status_badge_palette()` using Emerald/Amber `100/300/800` tones.
+* **Consequences:** Locked-port resets work without disarming `disable_dtr_rts` or prompting for `pkexec`, tray icons remain reliable under GNOME AppIndicators, and UI/log visuals stay crisp and aligned.
+
+### [2026-12-08] ADR-33: Non-Blocking Port-Lock Checks, Zero-Wakeup Self-Pipe Hotplug & Tray Snapshot Dedup
+* **Context:** Synchronous `subprocess.run(["fuser", port_path])` without timeout ran inside `_update_selected_info()` on every 8s/12s refresh tick; `UdevHotplugMonitor` woke up every `0.5s` and closed its socket across threads; and `_update_tray()` / `_update_tray_switch_menu()` cleared and rebuilt the DBus/Qt menu on every refresh tick even when state had not changed.
+* **Decision:**
+  - Added `timeout=1.5` to `fuser` in `scanner.check_port_lock()` and moved probing off the UI thread into `PortLockWorker(QThread)` guarded by monotonic `request_id` and current-port checks to ignore stale results.
+  - Added a non-blocking `os.pipe()` wakeup fd to `UdevHotplugMonitor` so `select([self._sock, self._wake_r])` blocks with zero idle wakeups, wakes immediately via `os.write(self._wake_w, b"\x01")`, and performs all socket/pipe closing inside `run()`'s `finally` block.
+  - Added `_tray_last_snapshot` and `_tray_switch_last_snapshot` in `UARTShieldApp` so `_update_tray()` and `_update_tray_switch_menu()` skip redundant updates when state and submenu entries are unchanged.
+* **Consequences:** Zero UI freezes from slow `fuser` runs, zero idle wakeups or cross-thread socket close races in `UdevHotplugMonitor`, and zero redundant tray/submenu DBus churn.
+
 ---
 
 ## 3. Known Gotchas & Constraints
@@ -378,7 +395,8 @@
 ## 4. Current Roadmap & Active Milestones
 * [x] Core 5-layer deep patch for `cp210x` verified on hardware.
 * [x] Safe unbind and automatic restore verified.
-* [x] Modular PyQt6 Light Mode GUI (`v2.1`) with system tray, `Port Filter`, `PreferencesDialog` & `ConfirmDialog` modals, and anti-aliased `SmoothButton`/`PortComboBox` controls.
+* [x] Modular PyQt6 Light Mode GUI (`v2.2`) with system tray, `Port Filter`, `StatusPill`, async port-lock checks, self-pipe hotplug, and tray snapshot dedup.
+* [x] Kernel sysfs `trigger_reset` across the 4 `usb-serial` drivers (`cp210x`, `ch341`, `ftdi_sio`, `pl2303`) verified with `kbuild` (`7.0.0-44-generic`) and 30 bundled kernel snapshots (`5.15`–`7.0`).
 * [x] Standalone `Serial_Patcher` PyInstaller binary + Ubuntu 22.04 GLIBC 2.35 Docker build & release packaging scripts.
 * [x] Automated pytest + QTest offscreen suite (`>= 65%` coverage gate) and GitHub Actions CI workflow.
 * [ ] Hardware-in-the-loop verification across all remaining USB-UART bridges (`ch341`, `ftdi_sio`, `pl2303`, `cdc_acm`).

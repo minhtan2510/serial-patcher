@@ -1,6 +1,6 @@
 # API & CLI Reference
 
-This document covers the public CLI interfaces, Python modules, classes, and helper functions in **Serial Patcher (`v2.1`)**.
+This document covers the public CLI interfaces, Python modules, classes, and helper functions in **Serial Patcher (`v2.2`)**.
 
 ---
 
@@ -14,7 +14,7 @@ Manages kernel driver patching, live toggling, status inspection, and restoratio
 
 | Command | Root Required | Description |
 | :--- | :--- | :--- |
-| `patch <port\|module> [-y] [-v]` | Yes | Checks Secure Boot and build dependencies, prepares driver source, applies 5-layer deep patch, compiles `.ko`, installs to `updates/serial-patcher/`, registers DKMS, writes `/etc/modprobe.d/` persistence, and loads the patched module. |
+| `patch <port\|module> [-y] [-v]` | Yes | Checks Secure Boot and build dependencies, prepares driver source, applies 5-layer deep patch, compiles `.ko`, installs to `updates/serial-patcher/`, registers DKMS, writes `/etc/modprobe.d/` and `99-serial-patcher.rules` (`0666` on `disable_dtr_rts`, `0222` on `ttyUSB*` `trigger_reset`), and loads the patched module. |
 | `restore <port\|module> [-y] [-v]` | Yes | Safely unbinds/unloads patched module, removes DKMS registration, deletes `updates/serial-patcher/` override and `modprobe.d` config, runs `depmod -a`, reloads stock driver, and rebinds USB devices. |
 | `toggle <port\|module> <1\|0\|on\|off>` | Yes | Writes `Y` or `N` to `/sys/module/<module>/parameters/disable_dtr_rts` without unloading the driver and updates `/etc/modprobe.d/` persistence. |
 | `status` | No | Prints kernel version, Secure Boot state, kernel headers availability, status of supported modules (`cp210x`, `ch341`, `ftdi_sio`, `pl2303`, `cdc_acm`), and connected `/dev/ttyUSB*` / `/dev/ttyACM*` ports. |
@@ -44,11 +44,11 @@ python3 src/core/patch_driver.py <module_name> <source_file>
 
 | Function | Signature | Description |
 | :--- | :--- | :--- |
-| `patch_cp210x` | `(content: str) -> str` | Adds `disable_dtr_rts` module param and patches `cp210x_open`, `cp210x_tiocmset_port`, `cp210x_dtr_rts`, and `cp210x_set_flow_control`. |
-| `patch_ch341` | `(content: str) -> str` | Adds `disable_dtr_rts` module param and patches `ch341_tiocmset` and `ch341_dtr_rts`. |
-| `patch_ftdi` | `(content: str) -> str` | Adds `disable_dtr_rts` module param and patches `update_mctrl` in `ftdi_sio.c`. |
-| `patch_cdc_acm` | `(content: str) -> str` | Adds `disable_dtr_rts` module param and patches `acm_port_dtr_rts` (supports both `active`/`USB_CDC_CTRL_*` and `5.15` `raise`/`ACM_CTRL_*`) and `acm_tty_tiocmset`. |
-| `patch_pl2303` | `(content: str) -> str` | Adds `disable_dtr_rts` module param and patches `pl2303_dtr_rts` and `pl2303_tiocmset`. |
+| `patch_cp210x` | `(content: str) -> str` | Adds `disable_dtr_rts` module param, patches `cp210x_open`, `cp210x_tiocmset_port`, `cp210x_dtr_rts`, and `cp210x_set_flow_control`, and exposes `DEVICE_ATTR_WO(trigger_reset)`. |
+| `patch_ch341` | `(content: str) -> str` | Adds `disable_dtr_rts` module param, patches `ch341_tiocmset` and `ch341_dtr_rts`, and exposes `DEVICE_ATTR_WO(trigger_reset)`. |
+| `patch_ftdi` | `(content: str) -> str` | Adds `disable_dtr_rts` module param, patches `update_mctrl` in `ftdi_sio.c`, and exposes `DEVICE_ATTR_WO(trigger_reset)`. |
+| `patch_cdc_acm` | `(content: str) -> str` | Adds `disable_dtr_rts` module param and patches `acm_port_dtr_rts` (supports both `active`/`USB_CDC_CTRL_*` and `5.15` `raise`/`ACM_CTRL_*`) and `acm_tty_tiocmset` (`trigger_reset` intentionally excluded). |
+| `patch_pl2303` | `(content: str) -> str` | Adds `disable_dtr_rts` module param, patches `pl2303_dtr_rts` and `pl2303_tiocmset`, and exposes `DEVICE_ATTR_WO(trigger_reset)`. |
 
 All chipset functions raise `ValueError` if expected upstream kernel patterns are not found. Unknown module names fall back to commenting out `.dtr_rts = ...` assignments.
 
@@ -73,7 +73,7 @@ All chipset functions raise `ValueError` if expected upstream kernel patterns ar
 
 ### Constants
 
-- `APP_NAME = "Serial Patcher"`, `APP_VERSION = "v2.1"`, `APP_SLUG = "serial-patcher"`, `BINARY_NAME = "Serial_Patcher"`
+- `APP_NAME = "Serial Patcher"`, `APP_VERSION = "v2.2"`, `APP_SLUG = "serial-patcher"`, `BINARY_NAME = "Serial_Patcher"`
 - `CONFIG_FILE`: `~/.config/serial-patcher/config.json`
 - `AUTOSTART_FILE`: `~/.config/autostart/serial-patcher.desktop`
 - `APP_ICON_FILE`: `~/.local/share/icons/serial-patcher.png`
@@ -110,7 +110,7 @@ All chipset functions raise `ValueError` if expected upstream kernel patterns ar
 | `list_serial_ports` | `(dev_root="/dev", port_filters=None, sysfs_root="/sys") -> list[str]` | Lists and sorts matching serial port basenames (`ttyUSB*` → `ttyACM*` → hardware-backed `ttyS*`). When `port_filters` is `None`, defaults to `{"usb": True, "acm": True, "serial": False}`. |
 | `get_port_metadata` | `(port_name, sysfs_root="/sys", udev_root="/run/udev/data", use_udevadm=True) -> tuple[str, str]` | Returns `(driver_name, description)` using sysfs driver symlink, `/run/udev/data/c<major>:<minor>`, sysfs USB product/manufacturer files, and optional `udevadm` fallback. |
 | `scan_devices` | `(dev_root="/dev", sysfs_root="/sys", udev_root="/run/udev/data", use_udevadm=True) -> list[dict]` | Scans ports and returns `[{"port": ..., "driver": ..., "desc": ...}, ...]`. |
-| `check_port_lock` | `(port_path, proc_root="/proc") -> tuple[Optional[str], Optional[str]]` | Runs `fuser <port_path>` and resolves `(pid, comm)` from `/proc/<pid>/comm`. |
+| `check_port_lock` | `(port_path, proc_root="/proc", timeout=1.5) -> tuple[Optional[str], Optional[str]]` | Runs `fuser <port_path>` with `timeout` seconds and resolves `(pid, comm)` from `/proc/<pid>/comm`. |
 | `read_driver_shield_state` | `(driver, sysfs_root="/sys") -> tuple[bool, bool]` | Reads `/sys/module/<driver>/parameters/disable_dtr_rts`; returns `(param_exists, is_protected)` where `is_protected` is `True` for `"Y"` or `"1"`. |
 | `has_patched_module` | `(driver, kver=None, modules_root="/lib/modules") -> bool` | Checks whether `<driver>.ko*` exists in `/lib/modules/<kver>/updates/serial-patcher/`. |
 | `parse_netlink_uevent` | `(data: bytes) -> tuple[bool, str, str]` | Parses null-delimited Linux kobject uevent messages; returns `(is_relevant, action, devname_or_header)`. |
@@ -125,8 +125,9 @@ All chipset functions raise `ValueError` if expected upstream kernel patterns ar
 | :--- | :--- | :--- |
 | `CommandWorker(args, task_name)` | `log_signal(str)`, `finished_signal(bool, str)` | Executes `pkexec env ... uart_kernel_patch.sh <args>` asynchronously and streams ANSI-stripped stdout lines. Handles `pkexec` cancellation codes `126` and `127`. |
 | `BatchCommandWorker(commands, task_name)` | `log_signal(str)`, `finished_signal(bool, str)` | Executes a sequence of `(args, label)` core commands via `pkexec` (used by `patch_all_connected()`). |
-| `ResetWorker(port, driver, was_patch_active, dtr_role="Reset", rts_role="Boot")` | `log_signal(str)`, `finished_signal(bool, str)` | Temporarily sets `disable_dtr_rts` to `N` if active, pulses the configured Reset pin via `TIOCMBIC`/`TIOCMBIS` while keeping Boot inactive, and re-arms `Y` in `finally`. |
-| `UdevHotplugMonitor(parent=None)` | `device_changed(str, str)` | Non-blocking `AF_NETLINK` (`NETLINK_KOBJECT_UEVENT = 15`) listener; call `.stop()` on window exit. |
+| `ResetWorker(port, driver, was_patch_active, dtr_role="Reset", rts_role="Boot")` | `log_signal(str)`, `finished_signal(bool, str)` | Writes `"dtr"`/`"rts"` to `/sys/class/tty/<tty>/device/trigger_reset` first (works even when the port is locked); falls back to temporarily setting `disable_dtr_rts` to `N`, pulsing via `TIOCMBIC`/`TIOCMBIS`, re-arming `Y`, and logging a rebuild hint on `EBUSY`. |
+| `PortLockWorker(request_id, port_path, checker=None, parent=None)` | `result_ready(int, str, object, object)` | Runs `check_port_lock()` off the UI thread and emits `(request_id, port_path, pid, proc_name)` for stale-guarded UI gating. |
+| `UdevHotplugMonitor(parent=None)` | `device_changed(str, str)` | Non-blocking `AF_NETLINK` (`NETLINK_KOBJECT_UEVENT = 15`) listener with an `os.pipe()` wakeup fd for zero-wakeup idle waiting and thread-owned cleanup in `stop()`. |
 
 ---
 
@@ -138,6 +139,7 @@ All chipset functions raise `ValueError` if expected upstream kernel patterns ar
 ### Custom Widgets (`src/gui/widgets.py`)
 - `paint_rounded_surface(painter, rect, radius, fill, border=None, border_width=1.0) -> None`: Paints subpixel-aligned, anti-aliased rounded rectangles and optional strokes.
 - `SmoothButton(QPushButton)`: Subpixel anti-aliased button subclass used for `btn_scan`, `btn_patch`, `btn_restore`, `btn_reset`, `btn_settings`, `btn_dialog_cancel`, and `btn_dialog_confirm` with unified Slate hover/focus states.
+- `StatusPill(QLabel)`: Subpixel anti-aliased status badge (`BORDER_WIDTH = 0.75`, `CORNER_RADIUS = 10.0`, `set_state(state)`) rendering Emerald/Amber 100/300/800 and neutral Slate palettes cleanly.
 - `AnimatedToggle`: Custom painted switch (`QPropertyAnimation` on `thumbPosition`), supports `setChecked(checked: bool, animated: bool = True)`, `isChecked() -> bool`, and emits `toggled(bool)`.
 - `PortComboBox` / `PortItemDelegate`: Anti-aliased vector dropdown (`paint_rounded_surface`, Slate hover/popup border, vector chevron, `doubleClicked` signal) with full-row hover highlight delegate.
 - `SettingCheckBox`: Custom `QPainter` 16x16 checkbox supporting enabled, hover, and disabled/dimmed states.
@@ -145,8 +147,8 @@ All chipset functions raise `ValueError` if expected upstream kernel patterns ar
 - `ConfirmDialog`: Frameless confirmation modal with `_BackdropOverlay` dimming the parent window and `ConfirmDialog.ask(...)` helper.
 - `CustomTitleBar`: Frameless header (`34px`) with drag-to-move and Close (`✕`) button only.
 - `split_step_status(line: str) -> tuple[str, str, str] | None`: Splits numbered step log lines (`[1/4]... [OK]`) into left HTML, badge text, and badge color.
-- `format_log_line(line: str, width_cols: int = 64) -> str`: Converts core log tags (`[OK]`, `[ERR]`, `[WARN]`, `[DONE]`, `[SUCCESS]`, `[RESET]`, `[FLASH]`, `[INFO]`, `[CANCEL]`, `[FAIL]`, `[ERROR]`, `[ACTION]`) into styled HTML lines.
+- `format_log_line(line: str, width_cols: int = 64) -> str`: Converts core/GUI log tags (5 concise tags `[RUN]`, `[OK]`, `[ERR]`, `[WARN]`, `[INFO]`, plus legacy aliases) into styled HTML lines.
 
 ### Styles & Tray (`src/gui/styles.py`, `src/gui/tray.py`)
-- `MAIN_WINDOW_STYLESHEET`, `DIALOG_BUTTONS_STYLESHEET`, `PREFERENCES_DIALOG_STYLESHEET`, `CONFIRM_DIALOG_STYLESHEET`, `DRIVER_PILL_STYLE`, `status_badge_style(state: str)`.
+- `MAIN_WINDOW_STYLESHEET`, `DIALOG_BUTTONS_STYLESHEET`, `PREFERENCES_DIALOG_STYLESHEET`, `CONFIRM_DIALOG_STYLESHEET`, `DRIVER_PILL_STYLE`, `status_badge_palette(state: str)`, `status_badge_style(state: str)`.
 - `make_tray_icon(state: str) -> QIcon` (`"active"`, `"inactive"`, `"default"`, `"none"`), `make_status_dot_icon(state: str) -> QIcon` (`"active"`, `"inactive"`, `"default"`, preserves colors in `QIcon.Mode.Disabled`), `get_autostart_exec_command(entry_script: str) -> str`, `ensure_app_icon_saved(...)`, `write_autostart_entry(...)`.

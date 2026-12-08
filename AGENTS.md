@@ -11,7 +11,7 @@ For detailed developer documentation, see:
 
 ## 1. Project Purpose & Scope
 
-The **Serial Patcher** (`v2.1`) repository provides a kernel-level solution to prevent Ubuntu/Debian Linux and userspace applications from asserting `DTR`/`RTS` (pulling them LOW / 0V) when opening serial ports. This prevents connected hardware (such as Gremsy gimbals, STM32, ESP32, and Arduino boards) from experiencing unwanted resets triggered through hardware `RESET`/`NRST` lines.
+The **Serial Patcher** (`v2.2`) repository provides a kernel-level solution to prevent Ubuntu/Debian Linux and userspace applications from asserting `DTR`/`RTS` (pulling them LOW / 0V) when opening serial ports. This prevents connected hardware (such as Gremsy gimbals, STM32, ESP32, and Arduino boards) from experiencing unwanted resets triggered through hardware `RESET`/`NRST` lines.
 
 ---
 
@@ -46,12 +46,12 @@ LinuxUART/
         ├── main.py              # Entry point, single-instance IPC, internal CLI helpers
         ├── gui.py               # Backwards-compatible entry wrapper
         ├── app.py               # Unified 2-card UI & state machine (UARTShieldApp)
-        ├── widgets.py           # SmoothButton, paint_rounded_surface, AnimatedToggle, PortComboBox, SettingCheckBox, PreferencesDialog, ConfirmDialog, CustomTitleBar
+        ├── widgets.py           # SmoothButton, StatusPill, paint_rounded_surface, AnimatedToggle, PortComboBox, SettingCheckBox, PreferencesDialog, ConfirmDialog, CustomTitleBar
         ├── scanner.py           # Pure sysfs/udev scanner & Netlink uevent parser
-        ├── workers.py           # CommandWorker, BatchCommandWorker, ResetWorker, UdevHotplugMonitor
+        ├── workers.py           # CommandWorker, BatchCommandWorker, ResetWorker, PortLockWorker, UdevHotplugMonitor
         ├── tray.py              # HiDPI tray & status dot icon renderer + autostart manager
         ├── styles.py            # Unified Light Mode QSS & status badge helpers
-        └── constants.py         # App metadata (v2.1), paths & config persistence
+        └── constants.py         # App metadata (v2.2), paths & config persistence
 ```
 
 ### Critical Invariance Rules

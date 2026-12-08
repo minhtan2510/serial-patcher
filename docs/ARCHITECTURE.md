@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the architecture, module boundaries, runtime flows, and build/verification pipeline of **Serial Patcher (`v2.1`)**.
+This document describes the architecture, module boundaries, runtime flows, and build/verification pipeline of **Serial Patcher (`v2.2`)**.
 
 ---
 
@@ -32,8 +32,8 @@ flowchart TD
     UI --> WORK
     UI -->|direct sysfs write fast-path| KERN
     WORK -->|patch / restore / toggle fallback| PKEXEC
-    WORK -->|ResetWorker ioctl| KERN
-    WORK -->|UdevHotplugMonitor netlink| KERN
+    WORK -->|ResetWorker sysfs trigger_reset / ioctl| KERN
+    WORK -->|UdevHotplugMonitor netlink + self-pipe| KERN
     PKEXEC --> CORE
     CORE --> TRANS
     CORE --> KERN
@@ -45,11 +45,11 @@ flowchart TD
 | Layer | Files | Responsibility |
 | :--- | :--- | :--- |
 | **Entry & IPC** | `src/gui/main.py`, `src/gui/gui.py` | Handles internal CLI helpers (`--internal-fetch`, `--internal-patch`), enforces single-instance GUI via `QLocalServer`/`QLocalSocket`, and launches `UARTShieldApp`. `gui.py` is a backwards-compatible entry wrapper. |
-| **UI & State Machine** | `src/gui/app.py`, `src/gui/widgets.py`, `src/gui/styles.py` | Implements the fixed `580x540` frameless 2-card Light Mode UI, device/patch state machine (`no_device`, `stock`, `inactive`, `active`, `operating`), custom widgets (`SmoothButton`, `paint_rounded_surface`, `AnimatedToggle`, `PortComboBox`, `PortItemDelegate`, `SettingCheckBox`, `PreferencesDialog`, `ConfirmDialog`, `CustomTitleBar`), `ACTIVITY LOG` header (`Copy` with transient `Copied` state, `Clear`), and log semantic formatting (`split_step_status`, `format_log_line`). |
-| **Hardware Discovery** | `src/gui/scanner.py` | Scans `/dev/ttyUSB*`, `/dev/ttyACM*`, and hardware-backed `/dev/ttyS*` ports, reads `/sys/class/tty` and `/run/udev/data`, checks `disable_dtr_rts` sysfs parameter state, checks `updates/serial-patcher/` overrides, detects port locks via `fuser`, and parses Netlink uevents. |
-| **Async Workers** | `src/gui/workers.py` | Runs `pkexec` commands off the UI thread (`CommandWorker`, `BatchCommandWorker`), executes hardware reset pulses (`ResetWorker`), and listens to `NETLINK_KOBJECT_UEVENT` (`UdevHotplugMonitor`). |
-| **Tray & Autostart** | `src/gui/tray.py` | Renders HiDPI tray icons (`make_tray_icon`) with status pips, renders Soft Halo Ring menu status dots (`make_status_dot_icon` preserving color vibrancy in `QIcon.Mode.Disabled`), builds the 2-line device/status header and `Switch Port` submenu when multiple devices are connected, and manages `~/.config/autostart/serial-patcher.desktop`. |
-| **Config & Paths** | `src/gui/constants.py` | Defines metadata (`APP_VERSION = "v2.1"`), resolves `CORE_SCRIPT` for source and PyInstaller (`sys._MEIPASS`) execution, loads/saves `~/.config/serial-patcher/config.json`, and calls `malloc_trim(0)`. |
+| **UI & State Machine** | `src/gui/app.py`, `src/gui/widgets.py`, `src/gui/styles.py` | Implements the fixed `580x540` frameless 2-card Light Mode UI, device/patch state machine (`no_device`, `stock`, `inactive`, `active`, `operating`), custom widgets (`SmoothButton`, `StatusPill` with `0.75px` anti-aliased border and Emerald/Amber 100/300/800 palette, `paint_rounded_surface`, `AnimatedToggle`, `PortComboBox`, `PortItemDelegate`, `SettingCheckBox`, `PreferencesDialog`, `ConfirmDialog`, `CustomTitleBar`), `ACTIVITY LOG` header (`Copy` with transient `Copied` state, `Clear`), concise timestamp-free 5-tag log formatting (`split_step_status`, `format_log_line`), and scrollbar-invariant `[OK]` tab alignment. |
+| **Hardware Discovery** | `src/gui/scanner.py` | Scans `/dev/ttyUSB*`, `/dev/ttyACM*`, and hardware-backed `/dev/ttyS*` ports, reads `/sys/class/tty` and `/run/udev/data`, checks `disable_dtr_rts` sysfs parameter state, checks `updates/serial-patcher/` overrides, detects port locks via `fuser` (`timeout=1.5`), and parses Netlink uevents. |
+| **Async Workers** | `src/gui/workers.py` | Runs `pkexec` commands off the UI thread (`CommandWorker`, `BatchCommandWorker`), executes hardware reset pulses (`ResetWorker` sysfs-first with `ioctl` fallback), probes port locks off the UI thread (`PortLockWorker` with `request_id` stale-result guard), and listens to `NETLINK_KOBJECT_UEVENT` via self-pipe zero-wakeup `select()` (`UdevHotplugMonitor`). |
+| **Tray & Autostart** | `src/gui/tray.py` | Renders HiDPI tray icons (`make_tray_icon`) with status pips, renders Soft Halo Ring menu status dots (`make_status_dot_icon` preserving color vibrancy in `QIcon.Mode.Disabled`), drives silent tray quick actions (avoids `showMessage()` SNI status glitches), deduplicates tray/submenu updates via snapshot comparison (`_tray_last_snapshot`, `_tray_switch_last_snapshot`), builds the 2-line device/status header and `Switch Port` submenu, and manages `~/.config/autostart/serial-patcher.desktop`. |
+| **Config & Paths** | `src/gui/constants.py` | Defines metadata (`APP_VERSION = "v2.2"`), resolves `CORE_SCRIPT` for source and PyInstaller (`sys._MEIPASS`) execution, loads/saves `~/.config/serial-patcher/config.json`, and calls `malloc_trim(0)`. |
 | **Kernel Core** | `src/core/uart_kernel_patch.sh`, `src/core/patch_driver.py` | Resolves kernel source (bundled snapshots, `apt-get source`, or `git.kernel.org`), applies driver patches, builds `.ko`, unbinds/rebinds USB interfaces safely, installs DKMS + modprobe/udev persistence, and toggles `/sys/module/<driver>/parameters/disable_dtr_rts`. |
 
 ---
@@ -72,7 +72,7 @@ Standard userspace `termios` flags (`CLOCAL`, `~HUPCL`) cannot stop reset pulses
 - **Override location**: `/lib/modules/<kver>/updates/serial-patcher/` (takes precedence over stock `kernel/drivers/usb/...` via `depmod -a`).
 - **DKMS registration**: Registers source under `/usr/src/` so kernel upgrades automatically rebuild patched drivers.
 - **Boot persistence**: Writes `/etc/modprobe.d/serial-patcher-<module>.conf` (`options <module> disable_dtr_rts=1|0`).
-- **Sysfs permissions**: Installs udev rules (`99-serial-patcher.rules`) and sets `0666` on `disable_dtr_rts` when toggled so `ResetWorker` can pulse reset lines cleanly.
+- **Sysfs permissions & `trigger_reset`**: Installs udev rules (`99-serial-patcher.rules`) and sets `0666` on `disable_dtr_rts`. For the 4 `usb-serial` drivers (`cp210x`, `ch341`, `ftdi_sio`, `pl2303`; `cdc_acm` intentionally excluded), `patch_driver.py` also injects `DEVICE_ATTR_WO(trigger_reset)` (`0200` in C) wired in `port_probe`/`port_remove`, and `uart_kernel_patch.sh` + udev (`ttyUSB*`) apply `chmod 0222` so unprivileged users can pulse `DTR`/`RTS` via `/sys/class/tty/<tty>/device/trigger_reset` even while the port is open.
 
 ---
 
@@ -104,8 +104,8 @@ sequenceDiagram
 
 ### 4.2 Device Discovery & Filtering
 
-1. `UdevHotplugMonitor` listens to `AF_NETLINK` (`NETLINK_KOBJECT_UEVENT = 15`) and emits `device_changed(action, devname)` when `parse_netlink_uevent()` detects `tty` or `usb` `add`/`remove` events.
-2. `UARTShieldApp` debounces hotplug events (`300 ms` `QTimer`) and calls `refresh_devices()`.
+1. `UdevHotplugMonitor` listens to `AF_NETLINK` (`NETLINK_KOBJECT_UEVENT = 15`) paired with a non-blocking `os.pipe()` wakeup fd (zero wakeups when idle, thread-owned cleanup on `stop()`) and emits `device_changed(action, devname)` when `parse_netlink_uevent()` detects `tty` or `usb` `add`/`remove` events.
+2. `UARTShieldApp` debounces hotplug events (`150 ms` `QTimer`) and calls `refresh_devices()`, which dispatches `PortLockWorker` asynchronously with a monotonic `request_id` + port check to avoid blocking the UI thread if `fuser` is slow.
 3. `list_serial_ports("/dev", self.config.get("port_filters"))` filters ports by user preferences (`usb`, `acm`, `serial`):
    - `ttyUSB*`: included when `port_filters["usb"]` is `True` (default `True`).
    - `ttyACM*`: included when `port_filters["acm"]` is `True` (default `False`).
@@ -123,9 +123,8 @@ When the user toggles the main `AnimatedToggle` switch (`Space` or click) or the
 
 When the user triggers **Reset Device** (button, tray action, or `Ctrl+T`), `ResetWorker`:
 1. Reads `dtr_role` and `rts_role` from user config (`DEFAULT_CONFIG`: `dtr_role="Reset"`, `rts_role="Boot"`).
-2. If the driver's reset shield is currently active (`disable_dtr_rts == Y`), temporarily writes `"N"` to `/sys/module/<driver>/parameters/disable_dtr_rts` (falling back to `pkexec tee` on `PermissionError`).
-3. Opens the TTY with `O_RDWR | O_NONBLOCK | O_NOCTTY` and uses `fcntl.ioctl` (`TIOCMBIC` / `TIOCMBIS`) to hold the Boot line inactive while pulsing the Reset line for `150 ms`.
-4. Re-arms `disable_dtr_rts` to `"Y"` in a `finally` block.
+2. **Sysfs-First Fast Path**: If `/sys/class/tty/<tty>/device/trigger_reset` exists (patched `usb-serial` drivers), writes `"dtr"` or `"rts"` directly to that sysfs file (`0222`). This pulses hardware lines inside the kernel even when the port is exclusively locked (`TIOCEXCL`)—without disarming `disable_dtr_rts` or prompting for `pkexec`.
+3. **IOCTL Fallback**: Otherwise (e.g., `cdc_acm`, stock drivers, or drivers patched before `v2.2`), temporarily sets `disable_dtr_rts` to `"N"` if active (falling back to `pkexec tee` on `PermissionError`), opens the TTY with `O_RDWR | O_NONBLOCK | O_NOCTTY`, pulses Reset via `fcntl.ioctl` (`TIOCMBIC`/`TIOCMBIS`) for `150 ms` while holding Boot inactive, and re-arms `disable_dtr_rts` to `"Y"` in `finally`. On `EBUSY`, logs `[INFO] Port busy — rebuild driver for sysfs reset`.
 
 ---
 
@@ -148,5 +147,6 @@ When the user triggers **Reset Device** (button, tray action, or `Ctrl+T`), `Res
 - **Privilege Separation (Verified)**: The GUI never runs as root; only `CommandWorker` / `BatchCommandWorker` (and `ResetWorker._write_param` fallback) invoke `pkexec`. Running PyQt6 GUI directly under `sudo` breaks X11/Wayland session access.
 - **Zero-Subprocess Steady-State Scanning (Verified)**: `scanner.py` reads `/dev`, `/sys/class/tty`, `/sys/module`, and `/run/udev/data` directly in Python, spawning external tools only for `fuser` lock checks or optional `udevadm` fallback.
 - **Fixed Frameless Window (Verified)**: `UARTShieldApp` uses `Qt.WindowType.FramelessWindowHint` + `WA_TranslucentBackground` with fixed geometry (`580x540`) and a custom title bar (`CustomTitleBar` with Close `✕` button only).
-- **Subpixel Anti-Aliased Vector Controls (Verified)**: `SmoothButton` and `PortComboBox` paint rounded surfaces and borders directly via `QPainter` (`paint_rounded_surface()` with subpixel inset) over transparent QSS borders (`border: 1px solid transparent; outline: none;`), eliminating Qt6 QSS rounded-corner aliasing and unifying hover/focus on a neutral Slate palette (`#f1f5f9` fill, `#94a3b8` `1.0px` border).
+- **Subpixel Anti-Aliased Vector Controls (Verified)**: `SmoothButton`, `PortComboBox`, and `StatusPill` paint rounded surfaces and borders directly via `QPainter` (`paint_rounded_surface()` with subpixel inset) over transparent QSS borders (`border: 1px solid transparent; outline: none;`), eliminating Qt6 QSS rounded-corner aliasing, keeping `StatusPill` borders subtle (`0.75px`, Emerald/Amber 100/300/800), and unifying button/combo hover/focus on a neutral Slate palette (`#f1f5f9` fill, `#94a3b8` `1.0px` border).
+- **Non-Blocking Runtime & Tray Dedup (Verified)**: `PortLockWorker` probes `fuser` (`1.5s` timeout) off the UI thread, `UdevHotplugMonitor` sleeps cleanly on `select([sock, wake_r])`, and `_update_tray()` / `_update_tray_switch_menu()` skip redundant DBus/menu updates when snapshot tuples are unchanged.
 - **Secure Boot Constraint (Verified)**: `check_secure_boot()` in `uart_kernel_patch.sh` blocks patching if `mokutil --sb-state` reports Secure Boot enabled, because unsigned out-of-tree `.ko` modules cannot be loaded by the kernel.
