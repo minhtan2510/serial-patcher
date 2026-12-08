@@ -325,9 +325,16 @@ def test_qtest_preferences_dialog_frameless_overlay_and_dismiss(qapp, active_app
 
 
 def test_qtest_ui_icons_removed_and_log_action_states(active_app):
-    assert active_app.btn_scan.text() == "↻"
+    assert active_app.btn_scan.text() == ""
+    assert active_app.btn_scan._icon_kind == "refresh"
+    assert active_app.btn_reset._icon_kind == "reset"
+    assert active_app.btn_settings._icon_kind == "settings"
     assert active_app.btn_settings.text() == "Settings"
     assert active_app.lbl_port_warning.text() == "Port in use"
+    assert isinstance(active_app.lbl_driver_pill, widgets.DriverPill)
+    assert isinstance(active_app.icon_port_warning, widgets.WarningIcon)
+    assert not hasattr(active_app.title_bar, "icon_shield")
+    assert isinstance(active_app.title_bar.btn_close, widgets._TitleCloseButton)
 
     # Clear existing startup logs to test empty state
     active_app._clear_log()
@@ -493,10 +500,29 @@ def test_qtest_smooth_button_and_combobox_antialiased_hover(active_app, qapp):
     assert patch_border.name().lower() == "#94a3b8"
     assert patch_w == 1.0
 
+    active_app.btn_restore.setEnabled(False)
+    _, restore_dis_fill, restore_dis_border, _ = active_app.btn_restore._resolve_surface_style()
+    assert restore_dis_fill.name().lower() == "#f8fafc"
+    assert restore_dis_border.name().lower() == "#e2e8f0"
+
+    active_app.btn_restore.setEnabled(True)
+    active_app.btn_restore._hovered = False
+    _, restore_norm_fill, restore_norm_border, _ = active_app.btn_restore._resolve_surface_style()
+    assert restore_norm_fill.name().lower() == "#ffffff"
+    assert restore_norm_border.name().lower() == "#cbd5e1"
+
     active_app.btn_restore._hovered = True
     _, _, restore_border, restore_w = active_app.btn_restore._resolve_surface_style()
     assert restore_border.name().lower() == "#cbd5e1"
     assert restore_w == 1.0
+
+    # Uniform row heights across main controls and footer buttons
+    assert active_app.combo_ports.height() == 34
+    assert active_app.btn_scan.height() == 34
+    assert active_app.btn_patch.height() == 34
+    assert active_app.btn_restore.height() == 34
+    assert active_app.btn_reset.height() == 28
+    assert active_app.btn_settings.height() == 28
 
     # PortComboBox normal and hovered rendering (neutral Slate border & #f1f5f9 hover fill)
     normal_cmb_img = active_app.combo_ports.grab().toImage()
@@ -676,3 +702,55 @@ def test_qtest_tray_snapshot_deduplication(active_app, monkeypatch):
     active_app._update_tray()
     assert len(tooltip_calls) == 2
     assert len(menu_clear_calls) == 1
+
+
+def test_qtest_vector_widgets_and_toggle_render(active_app, qapp):
+    for widget in (
+        active_app.title_bar,
+        active_app.btn_scan,
+        active_app.btn_reset,
+        active_app.btn_settings,
+        active_app.lbl_driver_pill,
+        active_app.lbl_switch,
+        active_app.switch,
+        active_app.icon_port_warning,
+    ):
+        pix = widget.grab()
+        assert not pix.isNull()
+
+    # Companion switch label stays synchronized with switch enabled state
+    assert active_app.lbl_switch.text() == "Block Reset Pin"
+    assert active_app.lbl_switch.isEnabled() == active_app.switch._enabled
+    active_app._set_stock_state("cp210x")
+    assert active_app.switch._enabled is False
+    assert active_app.lbl_switch.isEnabled() is False
+
+    # Hover close button triggers red icon tint without error
+    active_app.title_bar.btn_close._hovered = True
+    active_app.title_bar.btn_close.update()
+
+    # Footer progress bar & spinner run together in operating state
+    assert not active_app.footer_progress.isVisible()
+    assert active_app.footer_progress.width() == 220
+    assert active_app.footer_progress.height() == 5
+    active_app.set_operating(True, "Patch cp210x")
+    qapp.processEvents()
+    assert active_app.footer_progress.isVisible()
+    assert active_app.spinner_timer.isActive() is True
+    assert active_app.lbl_footer.text().startswith("⠋  Patch cp210x")
+    assert "#1e293b" in active_app.lbl_footer.styleSheet()
+    assert not active_app.footer_progress.grab().isNull()
+
+    active_app.footer_progress.set_progress(0.5, animated=False)
+    active_app.footer_progress._shimmer_phase = 0.5
+    qapp.processEvents()
+    assert active_app.footer_progress._indeterminate is False
+    assert active_app.footer_progress.progress == pytest.approx(0.5)
+    assert not active_app.footer_progress.grab().isNull()
+
+    active_app.set_operating(False, "Patch cp210x Succeed")
+    qapp.processEvents()
+    assert active_app.spinner_timer.isActive() is False
+    assert not active_app.footer_progress.isVisible()
+    qapp.processEvents()
+    assert not active_app.title_bar.btn_close.grab().isNull()

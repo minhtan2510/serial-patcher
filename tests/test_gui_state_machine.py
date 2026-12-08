@@ -127,3 +127,40 @@ def test_patch_all_connected_batches_distinct_drivers(shield_app, monkeypatch):
     assert len(called) == 1
     cmds, _ = called[0]
     assert [c[0] for c in cmds] == [["patch", "cp210x", "-y"], ["patch", "cdc_acm", "-y"]]
+
+
+def test_footer_progress_step_and_batch_transitions(shield_app):
+    assert not shield_app.footer_progress.isVisible()
+
+    # Single command starts spinner timer + indeterminate progress bar together
+    shield_app._batch_total = 1
+    shield_app._batch_index = 0
+    shield_app.set_operating(True, "Patch cp210x")
+    assert shield_app.footer_progress.isVisible()
+    assert shield_app.footer_progress._indeterminate is True
+    assert shield_app.spinner_timer.isActive() is True
+    assert shield_app.lbl_footer.text() == "⠋  Patch cp210x..."
+    shield_app._step_spinner()
+    assert shield_app.lbl_footer.text() == "⠙  Patch cp210x..."
+
+    # Numbered step log transitions smoothly to determinate fraction while spinner keeps running
+    shield_app._on_worker_log("  [1/4] Prepare source (cp210x.c)          [OK]")
+    assert shield_app.footer_progress._indeterminate is False
+    assert shield_app.footer_progress._progress_anim.endValue() == pytest.approx(0.25)
+    assert shield_app.spinner_timer.isActive() is True
+
+    # Batch worker steps across 2 drivers map continuously onto [0.0, 1.0]
+    shield_app._batch_total = 2
+    shield_app._batch_index = -1
+    shield_app.footer_progress.start()
+    shield_app._on_worker_log("[RUN] Patch cp210x")
+    shield_app._on_worker_log("  [4/4] Install & load module              [OK]")
+    assert shield_app.footer_progress._progress_anim.endValue() == pytest.approx(0.5)
+
+    shield_app._on_worker_log("[RUN] Patch cdc_acm")
+    shield_app._on_worker_log("  [2/4] Apply DTR/RTS patch                [OK]")
+    assert shield_app.footer_progress._progress_anim.endValue() == pytest.approx(0.75)
+
+    shield_app.set_operating(False, "Patch cp210x Succeed")
+    assert not shield_app.footer_progress.isVisible()
+    assert shield_app.lbl_footer.text() == "Patch cp210x Succeed"

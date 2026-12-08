@@ -203,5 +203,28 @@ def test_format_log_line_semantic_tags():
     assert "↺" not in reset_html
     flash_html = widgets.format_log_line("[FLASH] Flashing")
     assert "#0d9488" in flash_html
+    # Only the leading tag is colored & bolded; the log message body uses neutral Slate text
+    ok_html = widgets.format_log_line("[OK] Protected")
+    assert '<span style="color: #15803d; font-weight: bold;">[OK]</span>' in ok_html
+    assert '<span style="color: #0f172a;"> Protected</span>' in ok_html
+    info_indented = widgets.format_log_line("  [INFO] Scanning ports")
+    assert '<span style="color: #0369a1; font-weight: bold;">[INFO]</span>' in info_indented
+    assert '<span style="color: #334155;"> Scanning ports</span>' in info_indented
     assert "⚡" not in flash_html
     assert "ℹ" not in widgets.format_log_line("[INFO] Settings updated")
+    bare_err_colon = widgets.format_log_line("Error: Missing module")
+    assert '<span style="color: #dc2626; font-weight: bold;">[ERR]</span>' in bare_err_colon
+    assert '<span style="color: #0f172a;"> Missing module</span>' in bare_err_colon
+    pkexec_err = widgets.format_log_line("Error executing command as another user: Request dismissed")
+    assert '<span style="color: #dc2626; font-weight: bold;">[ERR]</span>' in pkexec_err
+    assert '<span style="color: #0f172a;"> Error executing command as another user: Request dismissed</span>' in pkexec_err
+
+
+def test_parse_step_progress():
+    assert widgets.parse_step_progress("  [1/4] Prepare source (cp210x.c)          [OK]") == (1, 4)
+    assert widgets.parse_step_progress("[2/3] Remove override & update depmod    [OK]") == (2, 3)
+    assert widgets.parse_step_progress("  [4/4] Install & load module              [DONE]") == (4, 4)
+    assert widgets.parse_step_progress("  [1/4] Prepare source                     [ERR]") is None
+    assert widgets.parse_step_progress("  [5/4] Invalid out of bounds") is None
+    assert widgets.parse_step_progress("  [1/0] Invalid zero total") is None
+    assert widgets.parse_step_progress("[OK] Reset /dev/ttyUSB0") is None

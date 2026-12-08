@@ -44,21 +44,21 @@ from scanner import (
     get_port_metadata,
     read_driver_shield_state,
 )
-from styles import (
-    COLOR_BLUE_BTN,
-    DRIVER_PILL_STYLE,
-    MAIN_WINDOW_STYLESHEET,
-)
+from styles import MAIN_WINDOW_STYLESHEET
 from tray import make_status_dot_icon, make_tray_icon, write_autostart_entry
 from widgets import (
     AnimatedToggle,
     ConfirmDialog,
     CustomTitleBar,
+    DriverPill,
+    FooterProgressBar,
     PortComboBox,
     PreferencesDialog,
     SmoothButton,
     StatusPill,
+    WarningIcon,
     format_log_line,
+    parse_step_progress,
     split_step_status,
 )
 from workers import BatchCommandWorker, CommandWorker, PortLockWorker, ResetWorker, UdevHotplugMonitor
@@ -84,6 +84,8 @@ class UARTShieldApp(QWidget):
         self.current_param_exists = False
         self.active_task_label = ""
         self.spinner_idx = 0
+        self._batch_total = 1
+        self._batch_index = 0
         self.worker = None
         self._force_quit = False
         self._tray_last_state = ""
@@ -189,8 +191,8 @@ class UARTShieldApp(QWidget):
         body = QWidget(self.window_frame)
         body.setObjectName("window_body")
         root_layout = QVBoxLayout(body)
-        root_layout.setContentsMargins(14, 14, 14, 12)
-        root_layout.setSpacing(14)
+        root_layout.setContentsMargins(14, 12, 14, 12)
+        root_layout.setSpacing(12)
         frame_layout.addWidget(body)
 
         # ----------------------------------------------------------------------
@@ -202,19 +204,22 @@ class UARTShieldApp(QWidget):
         self.card.customContextMenuRequested.connect(self._show_card_context_menu)
         card_layout = QVBoxLayout(self.card)
         card_layout.setContentsMargins(16, 14, 16, 14)
-        card_layout.setSpacing(14)
+        card_layout.setSpacing(12)
 
         # 1a. Port Selector Dropdown & Scan Button
         port_row = QHBoxLayout()
         port_row.setSpacing(10)
 
         self.combo_ports = PortComboBox()
+        self.combo_ports.setFixedHeight(34)
         self.combo_ports.currentIndexChanged.connect(self._on_device_selected)
         self.combo_ports.doubleClicked.connect(self._copy_port_to_clipboard)
         port_row.addWidget(self.combo_ports, stretch=1)
 
-        self.btn_scan = SmoothButton("↻")
+        self.btn_scan = SmoothButton("", icon_kind="refresh")
         self.btn_scan.setObjectName("btn_scan")
+        self.btn_scan.setAccessibleName("Refresh devices")
+        self.btn_scan.setToolTip("Scan serial ports (F5)")
         self.btn_scan.setFixedSize(34, 34)
         self.btn_scan.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_scan.clicked.connect(self.refresh_devices)
@@ -228,12 +233,15 @@ class UARTShieldApp(QWidget):
             "background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 8px;"
         )
         pw_layout = QHBoxLayout(self.port_warning)
-        pw_layout.setContentsMargins(10, 5, 10, 5)
+        pw_layout.setContentsMargins(10, 6, 10, 6)
+        pw_layout.setSpacing(7)
+        self.icon_port_warning = WarningIcon(self.port_warning)
+        pw_layout.addWidget(self.icon_port_warning, alignment=Qt.AlignmentFlag.AlignVCenter)
         self.lbl_port_warning = QLabel("Port in use")
         self.lbl_port_warning.setStyleSheet(
             "color: #b45309; font-size: 11px; font-weight: 600; background: transparent; border: none;"
         )
-        pw_layout.addWidget(self.lbl_port_warning)
+        pw_layout.addWidget(self.lbl_port_warning, stretch=1)
         self._warning_opacity = QGraphicsOpacityEffect(self.port_warning)
         self.port_warning.setGraphicsEffect(self._warning_opacity)
         self._warning_anim = QPropertyAnimation(self._warning_opacity, b"opacity", self)
@@ -250,17 +258,26 @@ class UARTShieldApp(QWidget):
         self.lbl_pill.setObjectName("lbl_pill")
         status_row.addWidget(self.lbl_pill, alignment=Qt.AlignmentFlag.AlignVCenter)
 
-        self.lbl_driver_pill = QLabel("")
+        self.lbl_driver_pill = DriverPill("")
         self.lbl_driver_pill.setObjectName("lbl_driver_pill")
-        self.lbl_driver_pill.setStyleSheet(DRIVER_PILL_STYLE)
         self.lbl_driver_pill.hide()
         status_row.addWidget(self.lbl_driver_pill, alignment=Qt.AlignmentFlag.AlignVCenter)
 
         status_row.addStretch()
 
+        switch_group = QHBoxLayout()
+        switch_group.setContentsMargins(0, 0, 0, 0)
+        switch_group.setSpacing(8)
+
+        self.lbl_switch = QLabel("Block Reset Pin")
+        self.lbl_switch.setObjectName("lbl_switch")
+        switch_group.addWidget(self.lbl_switch, alignment=Qt.AlignmentFlag.AlignVCenter)
+
         self.switch = AnimatedToggle()
         self.switch.toggled.connect(self._on_switch_toggled)
-        status_row.addWidget(self.switch, alignment=Qt.AlignmentFlag.AlignVCenter)
+        switch_group.addWidget(self.switch, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+        status_row.addLayout(switch_group)
         card_layout.addLayout(status_row)
 
         # 1d. Action Row: Patch Driver (70%) + Restore (30%)
@@ -269,12 +286,14 @@ class UARTShieldApp(QWidget):
 
         self.btn_patch = SmoothButton("Patch Driver")
         self.btn_patch.setObjectName("btn_patch")
+        self.btn_patch.setFixedHeight(34)
         self.btn_patch.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_patch.clicked.connect(lambda: self.patch_driver(force=False))
         actions.addWidget(self.btn_patch, stretch=7)
 
         self.btn_restore = SmoothButton("Restore")
         self.btn_restore.setObjectName("btn_restore")
+        self.btn_restore.setFixedHeight(34)
         self.btn_restore.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_restore.clicked.connect(self.restore_driver)
         actions.addWidget(self.btn_restore, stretch=3)
@@ -294,8 +313,8 @@ class UARTShieldApp(QWidget):
         log_header = QFrame()
         log_header.setObjectName("log_header")
         log_hdr_layout = QHBoxLayout(log_header)
-        log_hdr_layout.setContentsMargins(12, 6, 10, 6)
-        log_hdr_layout.setSpacing(6)
+        log_hdr_layout.setContentsMargins(14, 7, 10, 7)
+        log_hdr_layout.setSpacing(4)
 
         lbl_log_title = QLabel("ACTIVITY LOG")
         lbl_log_title.setObjectName("lbl_log_title")
@@ -327,27 +346,40 @@ class UARTShieldApp(QWidget):
         root_layout.addWidget(self.log_card, stretch=1)
 
         # ----------------------------------------------------------------------
-        # Footer Row (Transient status/spinner on left, v1 muted buttons on right)
+        # Footer Row (Transient status + progress bar on left, actions on right)
         # ----------------------------------------------------------------------
         ftr = QHBoxLayout()
-        ftr.setContentsMargins(2, 0, 2, 0)
+        ftr.setContentsMargins(0, 0, 0, 0)
+        ftr.setSpacing(10)
+
+        footer_status = QVBoxLayout()
+        footer_status.setContentsMargins(0, 0, 0, 0)
+        footer_status.setSpacing(4)
         self.lbl_footer = QLabel("")
         self.lbl_footer.setObjectName("lbl_footer")
         self.lbl_footer.setStyleSheet("color: #334155; font-size: 11px;")
-        ftr.addWidget(self.lbl_footer)
+        footer_status.addWidget(self.lbl_footer)
+
+        self.footer_progress = FooterProgressBar(self)
+        self.footer_progress.setObjectName("footer_progress")
+        self.footer_progress.hide()
+        footer_status.addWidget(self.footer_progress)
+
+        ftr.addLayout(footer_status)
+        ftr.setAlignment(footer_status, Qt.AlignmentFlag.AlignVCenter)
         ftr.addStretch()
 
-        self.btn_reset = SmoothButton("Reset Device")
+        self.btn_reset = SmoothButton("Reset Device", icon_kind="reset")
         self.btn_reset.setObjectName("btn_reset")
+        self.btn_reset.setFixedHeight(28)
         self.btn_reset.setToolTip("Pulse DTR/RTS lines to trigger hardware reset on target MCU (Ctrl+T)")
         self.btn_reset.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_reset.clicked.connect(self.trigger_reset)
         ftr.addWidget(self.btn_reset)
 
-        ftr.addSpacing(6)
-
-        self.btn_settings = SmoothButton("Settings")
+        self.btn_settings = SmoothButton("Settings", icon_kind="settings")
         self.btn_settings.setObjectName("btn_settings")
+        self.btn_settings.setFixedHeight(28)
         self.btn_settings.setToolTip("Hardware Pin Mapping (DTR/RTS) and Preferences (Ctrl+,)")
         self.btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_settings.clicked.connect(self.open_preferences)
@@ -478,12 +510,14 @@ class UARTShieldApp(QWidget):
         cursor.movePosition(QTextCursor.MoveOperation.End)
 
         for line in lines:
+            bf_base = QTextBlockFormat()
+            bf_base.setLineHeight(135, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
             if not doc.isEmpty():
-                cursor.insertBlock(QTextBlockFormat())
+                cursor.insertBlock(bf_base)
             step = split_step_status(line)
             if step is not None:
                 left_html, badge, badge_color = step
-                bf = QTextBlockFormat()
+                bf = QTextBlockFormat(bf_base)
                 bf.setTabPositions([QTextOption.Tab(tab_x, QTextOption.TabType.RightTab)])
                 cursor.insertHtml(left_html)
                 cursor.insertText("\t")
@@ -493,7 +527,7 @@ class UARTShieldApp(QWidget):
                 cursor.setBlockFormat(bf)
             else:
                 cursor.insertHtml(format_log_line(line))
-                cursor.setBlockFormat(QTextBlockFormat())
+                cursor.setBlockFormat(bf_base)
 
         scrollbar = self.txt_log.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())
@@ -517,14 +551,22 @@ class UARTShieldApp(QWidget):
             not operating and not self.is_port_locked and self.current_param_exists
         )
         self.combo_ports.setEnabled(not operating)
-        self.switch.setEnabled(not operating and self.current_param_exists)
+        self._set_switch_enabled(not operating and self.current_param_exists)
 
         if operating:
             self._footer_clear_timer.stop()
+            self.lbl_footer.setStyleSheet("color: #1e293b; font-size: 11px; font-weight: 600;")
             self.spinner_idx = 0
+            self._step_spinner()
             self.spinner_timer.start(100)
+            self.footer_progress.show()
+            self.footer_progress.start()
         else:
             self.spinner_timer.stop()
+            self.footer_progress.stop()
+            self.footer_progress.hide()
+            self._batch_total = 1
+            self._batch_index = 0
             if task_name:
                 self._flash_footer(task_name)
             else:
@@ -539,8 +581,32 @@ class UARTShieldApp(QWidget):
         if self.is_operating:
             frame = self.SPINNER_FRAMES[self.spinner_idx % len(self.SPINNER_FRAMES)]
             self.spinner_idx += 1
-            self.lbl_footer.setText(f"{frame} {self.active_task_label}...")
-            self.lbl_footer.setStyleSheet(f"color: {COLOR_BLUE_BTN}; font-size: 11px; font-weight: 600;")
+            label = self.active_task_label or "Working"
+            self.lbl_footer.setText(f"{frame}  {label}...")
+
+    def _on_worker_log(self, message: str):
+        """
+        @brief Forward worker log output and update footer progress bar from step markers.
+        @param message Raw text emitted by active worker.
+        """
+        self.log(message)
+        if not self.is_operating:
+            return
+
+        for raw_line in message.splitlines():
+            clean = raw_line.strip()
+            if clean.startswith("[RUN]") and self._batch_total > 1:
+                self._batch_index = min(self._batch_total - 1, self._batch_index + 1)
+                continue
+            step = parse_step_progress(clean)
+            if step is not None:
+                cur, total = step
+                if self._batch_total > 1:
+                    idx = max(0, self._batch_index)
+                    fraction = (idx + (cur / total)) / self._batch_total
+                else:
+                    fraction = cur / total
+                self.footer_progress.set_progress(fraction)
 
     # --------------------------------------------------------------------------
     # Device Scanning & State Resolution
@@ -720,13 +786,13 @@ class UARTShieldApp(QWidget):
                 self.lbl_pill.setText("PATCH ACTIVE")
                 self.lbl_pill.set_state("active")
                 self.switch.setChecked(True)
-                self.switch.setEnabled(not self.is_operating)
+                self._set_switch_enabled(not self.is_operating)
             else:
                 self.current_protected = False
                 self.lbl_pill.setText("PATCH INACTIVE")
                 self.lbl_pill.set_state("inactive")
                 self.switch.setChecked(False)
-                self.switch.setEnabled(not self.is_operating)
+                self._set_switch_enabled(not self.is_operating)
 
             self._set_patch_btn_mode(True)
             self.btn_patch.setText("Patch Driver")
@@ -749,6 +815,14 @@ class UARTShieldApp(QWidget):
         self._update_tray()
         self._start_port_lock_check(port)
 
+    def _set_switch_enabled(self, enabled: bool):
+        """
+        @brief Keep toggle switch and its companion label enabled state synchronized.
+        @param enabled Whether the protection switch can be toggled.
+        """
+        self.switch.setEnabled(enabled)
+        self.lbl_switch.setEnabled(enabled)
+
     def _set_patch_btn_mode(self, is_secondary: bool):
         self.btn_patch.setProperty("secondary", is_secondary)
         self.btn_patch.style().unpolish(self.btn_patch)
@@ -766,7 +840,7 @@ class UARTShieldApp(QWidget):
         self.lbl_driver_pill.setText(self._format_driver_name(driver))
         self.lbl_driver_pill.show()
         self.switch.setChecked(False, animated=False)
-        self.switch.setEnabled(False)
+        self._set_switch_enabled(False)
 
         self._set_patch_btn_mode(False)
         self.btn_patch.setText("Patch Driver")
@@ -793,7 +867,7 @@ class UARTShieldApp(QWidget):
         self.lbl_pill.set_state("none")
         self.lbl_driver_pill.hide()
         self.switch.setChecked(False, animated=False)
-        self.switch.setEnabled(False)
+        self._set_switch_enabled(False)
 
         self._set_patch_btn_mode(True)
         self.btn_patch.setText("Patch Driver")
@@ -825,11 +899,13 @@ class UARTShieldApp(QWidget):
         if self.is_operating:
             return
 
+        self._batch_total = 1
+        self._batch_index = 0
         self.set_operating(True, task_name)
         self.log(f"\n[RUN] {task_name}")
 
         self.worker = CommandWorker(args, task_name)
-        self.worker.log_signal.connect(self.log)
+        self.worker.log_signal.connect(self._on_worker_log)
         self.worker.finished_signal.connect(self._on_command_finished)
         self.worker.start()
 
@@ -837,9 +913,11 @@ class UARTShieldApp(QWidget):
         if self.is_operating or not commands:
             return
 
+        self._batch_total = len(commands)
+        self._batch_index = -1
         self.set_operating(True, task_name)
         self.worker = BatchCommandWorker(commands, task_name)
-        self.worker.log_signal.connect(self.log)
+        self.worker.log_signal.connect(self._on_worker_log)
         self.worker.finished_signal.connect(self._on_command_finished)
         self.worker.start()
 
@@ -1121,6 +1199,10 @@ class UARTShieldApp(QWidget):
             for w in list(getattr(self, "_port_lock_workers", [])):
                 if w.isRunning():
                     w.wait(1500)
+            if hasattr(self, "spinner_timer"):
+                self.spinner_timer.stop()
+            if hasattr(self, "footer_progress"):
+                self.footer_progress.stop()
             if hasattr(self, "hotplug_monitor"):
                 self.hotplug_monitor.stop()
             event.accept()
@@ -1270,6 +1352,8 @@ class UARTShieldApp(QWidget):
         dtr_role = self.config.get("dtr_role", "Reset")
         rts_role = self.config.get("rts_role", "Boot")
 
+        self._batch_total = 1
+        self._batch_index = 0
         self.set_operating(True, f"Resetting {port}")
         self.worker = ResetWorker(
             port,
@@ -1278,7 +1362,7 @@ class UARTShieldApp(QWidget):
             dtr_role=dtr_role,
             rts_role=rts_role,
         )
-        self.worker.log_signal.connect(self.log)
+        self.worker.log_signal.connect(self._on_worker_log)
         self.worker.finished_signal.connect(self._on_reset_finished)
         self.worker.start()
 

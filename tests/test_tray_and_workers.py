@@ -73,7 +73,7 @@ def test_command_worker_success_and_cancel(qapp, monkeypatch):
     w.log_signal.connect(logs.append)
     w.finished_signal.connect(lambda ok, msg: results.append((ok, msg)))
     w.run()
-    assert results == [(True, "cp210x: PATCH ACTIVE OK")]
+    assert results == [(True, "cp210x: PATCH ACTIVE Succeed")]
     assert logs == ["  [1/1] Step [OK]", "[OK] cp210x: PATCH ACTIVE"]
 
     monkeypatch.setattr(workers.subprocess, "Popen", lambda *a, **kw: FakeProc(126, []))
@@ -115,7 +115,7 @@ def test_batch_command_worker(qapp, monkeypatch):
     results = []
     bw.finished_signal.connect(lambda ok, msg: results.append((ok, msg)))
     bw.run()
-    assert results == [(True, "Patch 2 driver(s) OK")]
+    assert results == [(True, "Patch 2 driver(s) Succeed")]
 
 
 def test_reset_worker_pulses_and_rearms(qapp, tmp_path, monkeypatch):
@@ -134,7 +134,7 @@ def test_reset_worker_pulses_and_rearms(qapp, tmp_path, monkeypatch):
     assert rw._pulse_lines.called
     assert rw._write_param.call_count == 2
     assert logs == ["[OK] Reset /dev/ttyUSB0 (DTR, ioctl)"]
-    assert results == [(True, "Reset /dev/ttyUSB0 OK")]
+    assert results == [(True, "Reset /dev/ttyUSB0 Succeed")]
 
 
 def test_reset_worker_uses_kernel_sysfs_trigger_when_available(qapp, tmp_path, monkeypatch):
@@ -157,7 +157,7 @@ def test_reset_worker_uses_kernel_sysfs_trigger_when_available(qapp, tmp_path, m
     assert rw._pulse_lines.called is False
     assert writes == [(str(trigger_file), "rts")]
     assert logs == ["[OK] Reset /dev/ttyUSB0 (RTS, sysfs)"]
-    assert results == [(True, "Reset /dev/ttyUSB0 OK")]
+    assert results == [(True, "Reset /dev/ttyUSB0 Succeed")]
 
 
 def test_reset_worker_ebusy_logs_rebuild_hint(qapp, monkeypatch):

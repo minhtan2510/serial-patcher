@@ -5,8 +5,8 @@ Reusable custom PyQt6 widgets, preferences dialog, and log HTML formatter.
 import html
 import re
 
-from PyQt6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, pyqtProperty, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen
+from PyQt6.QtCore import QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QSize, Qt, pyqtProperty, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -57,6 +57,25 @@ def split_step_status(line: str) -> tuple[str, str, str] | None:
     return None
 
 
+def parse_step_progress(line: str) -> tuple[int, int] | None:
+    """
+    @brief Extract numbered step progress (current, total) from a worker log line.
+    @param line Raw log line text.
+    @return Tuple of (current_step, total_steps) or None if no valid step marker exists.
+    """
+    body = line.strip("\r\n").lstrip()
+    if re.search(r"\[(?:ERR|FAIL)\]\s*$", body):
+        return None
+    match = re.match(r"^\[(\d+)/(\d+)\]", body)
+    if not match:
+        return None
+    current = int(match.group(1))
+    total = int(match.group(2))
+    if total <= 0 or current < 0 or current > total:
+        return None
+    return current, total
+
+
 def _format_step_status(
     indent_prefix: str,
     indent_spaces: int,
@@ -85,9 +104,20 @@ def _format_step_status(
     )
 
 
+_LOG_TAG_RULES = (
+    (r"^(\[(?:DONE|SUCCESS|OK)\])(.*)$", "#15803d"),
+    (r"^(\[(?:FAIL|ERROR|ERR)\])(.*)$", "#dc2626"),
+    (r"^(\[CANCEL\])(.*)$", "#475569"),
+    (r"^(\[(?:WARN|!!)\])(.*)$", "#b45309"),
+    (r"^(\[INFO\])(.*)$", "#0369a1"),
+    (r"^(\[RESET\])(.*)$", "#475569"),
+    (r"^(\[FLASH\])(.*)$", "#0d9488"),
+)
+
+
 def format_log_line(line: str, width_cols: int = 64) -> str:
     """
-    @brief Convert a plain text log line into styled HTML with semantic colors.
+    @brief Convert a plain text log line into styled HTML with semantic tag colors.
     @param line Raw text string.
     @param width_cols Target monospace column width for right-aligned badges.
     @return Styled HTML snippet.
@@ -100,30 +130,16 @@ def format_log_line(line: str, width_cols: int = 64) -> str:
     indent_spaces = len(indent_match.group(1)) if indent_match else 0
     indent_prefix = "&nbsp;" * indent_spaces
     body = line_clean.lstrip()
-    escaped_body = html.escape(body)
+    text_color = "#334155" if indent_spaces > 0 else "#0f172a"
 
-    if re.match(r"^\[(RUN|ACTION)\]", body):
+    m_run = re.match(r"^(\[(?:RUN|ACTION)\])(.*)$", body)
+    if m_run:
+        tag = html.escape(m_run.group(1))
+        rest = html.escape(m_run.group(2))
         return (
-            '<div style="margin-top: 4px; margin-bottom: 2px; '
-            f'color: #1d4ed8; font-weight: bold;">{escaped_body}</div>'
-        )
-
-    if re.match(r"^\[(DONE|SUCCESS)\]", body):
-        return (
-            f'{indent_prefix}<span style="color: #15803d; font-weight: bold;">'
-            f"{escaped_body}</span>"
-        )
-
-    if re.match(r"^(\[(FAIL|ERROR)\]|Error\b)", body):
-        return (
-            f'{indent_prefix}<span style="color: #dc2626; font-weight: bold;">'
-            f"{escaped_body}</span>"
-        )
-
-    if re.match(r"^\[CANCEL\]", body):
-        return (
-            f'{indent_prefix}<span style="color: #475569; font-weight: bold;">'
-            f"{escaped_body}</span>"
+            '<div style="margin-top: 4px; margin-bottom: 2px;">'
+            f'{indent_prefix}<span style="color: #1d4ed8; font-weight: bold;">{tag}</span>'
+            f'<span style="color: {text_color};">{rest}</span></div>'
         )
 
     m_step_ok = re.match(r"^(\[\d+/\d+\].*?)(?:✓\s*)?\[(?:OK|DONE)\]$", body)
@@ -138,45 +154,135 @@ def format_log_line(line: str, width_cols: int = 64) -> str:
             indent_prefix, indent_spaces, m_step_err.group(1), "[ERR]", "#dc2626", width_cols
         )
 
-    if re.match(r"^\[OK\]", body):
+    m_err_colon = re.match(r"^Error:\s*(.+)$", body)
+    if m_err_colon:
+        rest = html.escape(f" {m_err_colon.group(1)}")
         return (
-            f'{indent_prefix}<span style="color: #15803d; font-weight: bold;">'
-            f"{escaped_body}</span>"
+            f'{indent_prefix}<span style="color: #dc2626; font-weight: bold;">[ERR]</span>'
+            f'<span style="color: {text_color};">{rest}</span>'
         )
 
-    if re.match(r"^\[ERR\]", body):
+    if re.match(r"^Error\b", body):
+        rest = "" if body == "Error" else html.escape(f" {body}")
         return (
-            f'{indent_prefix}<span style="color: #dc2626; font-weight: bold;">'
-            f"{escaped_body}</span>"
+            f'{indent_prefix}<span style="color: #dc2626; font-weight: bold;">[ERR]</span>'
+            f'<span style="color: {text_color};">{rest}</span>'
         )
 
-    if re.match(r"^(\[WARN\]|\[\!\!\])", body):
-        return (
-            f'{indent_prefix}<span style="color: #b45309; font-weight: bold;">'
-            f"{escaped_body}</span>"
-        )
+    for pattern, tag_color in _LOG_TAG_RULES:
+        m_tag = re.match(pattern, body)
+        if m_tag:
+            tag = html.escape(m_tag.group(1))
+            rest = html.escape(m_tag.group(2))
+            return (
+                f'{indent_prefix}<span style="color: {tag_color}; font-weight: bold;">{tag}</span>'
+                f'<span style="color: {text_color};">{rest}</span>'
+            )
 
-    if re.match(r"^\[INFO\]", body):
-        return (
-            f'{indent_prefix}<span style="color: #0369a1;">'
-            f"{escaped_body}</span>"
-        )
+    escaped_body = html.escape(body)
+    return f'{indent_prefix}<span style="color: {text_color};">{escaped_body}</span>'
 
-    if re.match(r"^\[RESET\]", body):
-        return (
-            f'{indent_prefix}<span style="color: #475569; font-weight: bold;">'
-            f"{escaped_body}</span>"
-        )
 
-    if re.match(r"^\[FLASH\]", body):
-        return (
-            f'{indent_prefix}<span style="color: #0d9488; font-weight: bold;">'
-            f"{escaped_body}</span>"
-        )
+def draw_vector_icon(
+    painter: QPainter,
+    kind: str,
+    rect: QRectF,
+    color: QColor,
+) -> None:
+    """
+    @brief Draw a crisp, anti-aliased minimalist vector icon within the given bounding rectangle.
+    @param painter Active QPainter instance.
+    @param kind Icon identifier ('shield', 'close', 'refresh', 'warning', 'reset', 'settings').
+    @param rect Target square bounding rectangle in logical pixels.
+    @param color Stroke/fill color.
+    """
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    cx = rect.center().x()
+    cy = rect.center().y()
+    size = min(rect.width(), rect.height())
+    s = size / 16.0  # Normalized 16x16 coordinate grid
 
-    if indent_spaces > 0:
-        return f'{indent_prefix}<span style="color: #334155;">{escaped_body}</span>'
-    return f'<span style="color: #0f172a;">{escaped_body}</span>'
+    pen = QPen(
+        color,
+        max(1.2, 1.5 * s),
+        Qt.PenStyle.SolidLine,
+        Qt.PenCapStyle.RoundCap,
+        Qt.PenJoinStyle.RoundJoin,
+    )
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+    def pt(gx: float, gy: float) -> tuple[float, float]:
+        return cx + (gx - 8.0) * s, cy + (gy - 8.0) * s
+
+    if kind == "shield":
+        path = QPainterPath()
+        path.moveTo(*pt(8.0, 2.0))
+        path.lineTo(*pt(13.0, 4.0))
+        path.lineTo(*pt(13.0, 8.2))
+        path.quadTo(*pt(13.0, 12.2), *pt(8.0, 14.2))
+        path.quadTo(*pt(3.0, 12.2), *pt(3.0, 8.2))
+        path.lineTo(*pt(3.0, 4.0))
+        path.closeSubpath()
+        painter.drawPath(path)
+
+        check = QPainterPath()
+        check.moveTo(*pt(5.8, 8.2))
+        check.lineTo(*pt(7.3, 9.8))
+        check.lineTo(*pt(10.5, 6.4))
+        painter.drawPath(check)
+
+    elif kind == "close":
+        painter.drawLine(QPointF(*pt(4.5, 4.5)), QPointF(*pt(11.5, 11.5)))
+        painter.drawLine(QPointF(*pt(11.5, 4.5)), QPointF(*pt(4.5, 11.5)))
+
+    elif kind == "refresh":
+        arc_rect = QRectF(cx - 5.0 * s, cy - 5.0 * s, 10.0 * s, 10.0 * s)
+        painter.drawArc(arc_rect, 40 * 16, 285 * 16)
+        arrow = QPainterPath()
+        arrow.moveTo(*pt(10.4, 2.6))
+        arrow.lineTo(*pt(12.6, 4.8))
+        arrow.lineTo(*pt(9.6, 5.2))
+        painter.drawPath(arrow)
+
+    elif kind == "warning":
+        tri = QPainterPath()
+        tri.moveTo(*pt(8.0, 2.3))
+        tri.lineTo(*pt(14.0, 13.0))
+        tri.lineTo(*pt(2.0, 13.0))
+        tri.closeSubpath()
+        painter.drawPath(tri)
+        painter.drawLine(QPointF(*pt(8.0, 6.2)), QPointF(*pt(8.0, 9.4)))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(color))
+        dot_r = max(0.85, 0.9 * s)
+        dx, dy = pt(8.0, 11.3)
+        painter.drawEllipse(QRectF(dx - dot_r, dy - dot_r, dot_r * 2.0, dot_r * 2.0))
+
+    elif kind == "reset":
+        # Minimalist outline lightning bolt glyph
+        bolt = QPainterPath()
+        bolt.moveTo(*pt(9.0, 2.0))
+        bolt.lineTo(*pt(3.8, 9.0))
+        bolt.lineTo(*pt(7.8, 9.0))
+        bolt.lineTo(*pt(7.0, 14.0))
+        bolt.lineTo(*pt(12.2, 7.0))
+        bolt.lineTo(*pt(8.2, 7.0))
+        bolt.closeSubpath()
+        painter.drawPath(bolt)
+
+    elif kind == "settings":
+        painter.drawLine(QPointF(*pt(2.5, 5.2)), QPointF(*pt(13.5, 5.2)))
+        painter.drawLine(QPointF(*pt(2.5, 10.8)), QPointF(*pt(13.5, 10.8)))
+        knob_r = 1.65 * s
+        painter.setBrush(QBrush(QColor("#ffffff")))
+        k1x, k1y = pt(5.6, 5.2)
+        painter.drawEllipse(QRectF(k1x - knob_r, k1y - knob_r, knob_r * 2.0, knob_r * 2.0))
+        k2x, k2y = pt(10.4, 10.8)
+        painter.drawEllipse(QRectF(k2x - knob_r, k2y - knob_r, knob_r * 2.0, knob_r * 2.0))
+
+    painter.restore()
 
 
 def paint_rounded_surface(
@@ -234,13 +340,20 @@ def paint_rounded_surface(
 
 class SmoothButton(QPushButton):
     """
-    @brief QPushButton subclass that paints subpixel anti-aliased rounded surfaces and borders.
+    @brief QPushButton subclass that paints subpixel anti-aliased rounded surfaces, borders, and optional vector icons.
     """
 
-    def __init__(self, text: str = "", parent=None):
+    def __init__(self, text: str = "", parent=None, icon_kind: str = ""):
         super().__init__(text, parent)
         self._hovered = False
+        self._icon_kind = icon_kind
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def sizeHint(self):
+        base = super().sizeHint()
+        if self._icon_kind and self.text():
+            return QSize(base.width() + 18, max(base.height(), 28))
+        return base
 
     def enterEvent(self, event):
         self._hovered = True
@@ -292,14 +405,14 @@ class SmoothButton(QPushButton):
                 return 8.0, QColor("#f8fafc"), QColor("#e2e8f0"), 1.0
             if hovered or pressed:
                 return 8.0, QColor("#f1f5f9"), QColor("#cbd5e1"), 1.0
-            return 8.0, QColor("#f8fafc"), QColor("#e2e8f0"), 1.0
+            return 8.0, QColor("#ffffff"), QColor("#cbd5e1"), 1.0
 
         if name in ("btn_reset", "btn_settings"):
             if not enabled:
-                return 6.0, QColor(0, 0, 0, 0), QColor("#f1f5f9"), 1.0
+                return 7.0, QColor(255, 255, 255, 140), QColor("#e2e8f0"), 1.0
             if hovered or pressed:
-                return 6.0, QColor("#f1f5f9"), QColor("#cbd5e1"), 1.0
-            return 6.0, QColor("#f8fafc"), QColor("#e2e8f0"), 1.0
+                return 7.0, QColor("#f8fafc"), QColor("#94a3b8"), 1.0
+            return 7.0, QColor("#ffffff"), QColor("#dce3ec"), 1.0
 
         if name == "btn_dialog_cancel":
             if not enabled:
@@ -320,12 +433,139 @@ class SmoothButton(QPushButton):
 
         return 8.0, QColor("#ffffff"), QColor("#cbd5e1"), 1.0
 
+    def _resolve_foreground_color(self) -> QColor:
+        """
+        @brief Resolve text and icon color matching the current button interaction state.
+        @return Foreground QColor.
+        """
+        if not self.isEnabled():
+            return QColor("#94a3b8")
+        if self._hovered or self.underMouse() or self.isDown():
+            return QColor("#0f172a")
+        return QColor("#475569")
+
     def paintEvent(self, event):
         radius, fill, border, border_width = self._resolve_surface_style()
         painter = QPainter(self)
         paint_rounded_surface(painter, self.rect(), radius, fill, border, border_width)
+        if self._icon_kind:
+            fg = self._resolve_foreground_color()
+            text = self.text()
+            if not text:
+                icon_size = 15.0
+                icon_rect = QRectF(
+                    (self.width() - icon_size) / 2.0,
+                    (self.height() - icon_size) / 2.0,
+                    icon_size,
+                    icon_size,
+                )
+                draw_vector_icon(painter, self._icon_kind, icon_rect, fg)
+                painter.end()
+                return
+            icon_size = 13.0
+            gap = 6.0
+            painter.setFont(self.font())
+            fm = painter.fontMetrics()
+            text_w = fm.horizontalAdvance(text)
+            total_w = icon_size + gap + text_w
+            start_x = (self.width() - total_w) / 2.0
+            icon_rect = QRectF(
+                start_x,
+                (self.height() - icon_size) / 2.0,
+                icon_size,
+                icon_size,
+            )
+            draw_vector_icon(painter, self._icon_kind, icon_rect, fg)
+            text_rect = QRectF(start_x + icon_size + gap, 0.0, text_w + 2.0, float(self.height()))
+            painter.setPen(fg)
+            painter.drawText(text_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), text)
+            painter.end()
+            return
         painter.end()
         super().paintEvent(event)
+
+
+class DriverPill(QLabel):
+    """
+    @brief QLabel driver badge that paints an anti-aliased thin rounded surface and border.
+    """
+
+    BORDER_WIDTH = 0.75
+    CORNER_RADIUS = 7.0
+
+    def __init__(self, text: str = "", parent=None):
+        """
+        @brief Initialize the driver pill widget.
+        @param text Initial driver text.
+        @param parent Optional parent widget.
+        """
+        super().__init__(text, parent)
+        self.setStyleSheet(
+            "background-color: transparent; border: 1px solid transparent; "
+            "color: #475569; padding: 4px 9px; font-size: 10.5px; font-weight: 600;"
+        )
+
+    def paintEvent(self, event):
+        """
+        @brief Paint anti-aliased pill background and thin border before driver label text.
+        @param event Qt paint event.
+        """
+        painter = QPainter(self)
+        paint_rounded_surface(
+            painter,
+            self.rect(),
+            self.CORNER_RADIUS,
+            QColor("#f8fafc"),
+            QColor("#e2e8f0"),
+            self.BORDER_WIDTH,
+        )
+        painter.end()
+        super().paintEvent(event)
+
+
+class WarningIcon(QWidget):
+    """
+    @brief Compact anti-aliased vector warning triangle widget.
+    """
+
+    def __init__(self, parent=None, color: str = "#b45309"):
+        super().__init__(parent)
+        self._color = QColor(color)
+        self.setFixedSize(14, 14)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        draw_vector_icon(painter, "warning", QRectF(0.0, 0.0, float(self.width()), float(self.height())), self._color)
+        painter.end()
+
+
+class _TitleCloseButton(QPushButton):
+    """
+    @brief Frameless window close button rendering a crisp anti-aliased vector cross.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__("", parent)
+        self._hovered = False
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        color = QColor("#dc2626") if (self._hovered or self.underMouse() or self.isDown()) else QColor("#475569")
+        painter = QPainter(self)
+        icon_rect = QRectF((self.width() - 12.0) / 2.0, (self.height() - 12.0) / 2.0, 12.0, 12.0)
+        draw_vector_icon(painter, "close", icon_rect, color)
+        painter.end()
 
 
 class StatusPill(QLabel):
@@ -468,9 +708,11 @@ class AnimatedToggle(QWidget):
             border = QColor("#cbd5e1")
             thumb = QColor("#ffffff")
 
-        p.setPen(QPen(border, 1.2))
+        p.setPen(QPen(border, 1.0))
         p.setBrush(QBrush(bg))
-        p.drawRoundedRect(1, 1, int(w - 2), int(h - 2), r, r)
+        track_rect = QRectF(0.75, 0.75, w - 1.5, h - 1.5)
+        track_r = track_rect.height() / 2.0
+        p.drawRoundedRect(track_rect, track_r, track_r)
 
         pad = 3.0
         tr = r - pad
@@ -479,9 +721,187 @@ class AnimatedToggle(QWidget):
         cx = x_left + (x_right - x_left) * self._position
         cy = r
 
-        p.setPen(QPen(QColor(0, 0, 0, 35), 1.0))
+        p.setPen(QPen(QColor(0, 0, 0, 28), 0.75))
         p.setBrush(QBrush(thumb))
-        p.drawEllipse(int(cx - tr), int(cy - tr), int(tr * 2), int(tr * 2))
+        p.drawEllipse(QRectF(cx - tr, cy - tr, tr * 2.0, tr * 2.0))
+
+
+class FooterProgressBar(QWidget):
+    """
+    @brief Minimalist anti-aliased capsule progress bar for footer background tasks.
+    """
+
+    TRACK_COLOR = QColor("#e2e8f0")
+    TRACK_BORDER = QColor("#cbd5e1")
+    GRAD_START = QColor("#3b82f6")
+    GRAD_END = QColor("#2563eb")
+    BAR_HEIGHT = 5
+    BAR_WIDTH = 220
+
+    def __init__(self, parent=None):
+        """
+        @brief Initialize footer progress bar in indeterminate-ready idle state.
+        @param parent Optional parent widget.
+        """
+        super().__init__(parent)
+        self.setFixedSize(self.BAR_WIDTH, self.BAR_HEIGHT)
+        self._indeterminate = True
+        self._progress = 0.0
+        self._phase = 0.0
+        self._shimmer_phase = 0.0
+
+        self._phase_anim = QPropertyAnimation(self, b"indeterminatePhase", self)
+        self._phase_anim.setDuration(1150)
+        self._phase_anim.setStartValue(0.0)
+        self._phase_anim.setEndValue(1.0)
+        self._phase_anim.setLoopCount(-1)
+        self._phase_anim.setEasingCurve(QEasingCurve.Type.InOutSine)
+
+        self._shimmer_anim = QPropertyAnimation(self, b"shimmerPhase", self)
+        self._shimmer_anim.setDuration(1350)
+        self._shimmer_anim.setStartValue(0.0)
+        self._shimmer_anim.setEndValue(1.0)
+        self._shimmer_anim.setLoopCount(-1)
+        self._shimmer_anim.setEasingCurve(QEasingCurve.Type.Linear)
+
+        self._progress_anim = QPropertyAnimation(self, b"progress", self)
+        self._progress_anim.setDuration(200)
+        self._progress_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    def _get_progress(self) -> float:
+        return self._progress
+
+    def _set_progress_prop(self, value: float) -> None:
+        self._progress = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    progress = pyqtProperty(float, _get_progress, _set_progress_prop)
+
+    def _get_phase(self) -> float:
+        return self._phase
+
+    def _set_phase_prop(self, value: float) -> None:
+        self._phase = float(value)
+        self.update()
+
+    indeterminatePhase = pyqtProperty(float, _get_phase, _set_phase_prop)
+
+    def _get_shimmer_phase(self) -> float:
+        return self._shimmer_phase
+
+    def _set_shimmer_phase_prop(self, value: float) -> None:
+        self._shimmer_phase = float(value)
+        self.update()
+
+    shimmerPhase = pyqtProperty(float, _get_shimmer_phase, _set_shimmer_phase_prop)
+
+    def start(self) -> None:
+        """
+        @brief Enter indeterminate sliding mode for an active background task.
+        """
+        self._progress_anim.stop()
+        self._shimmer_anim.stop()
+        self._indeterminate = True
+        self._progress = 0.0
+        self._phase = 0.0
+        self._shimmer_phase = 0.0
+        self._phase_anim.stop()
+        self._phase_anim.start()
+        self.update()
+
+    def set_progress(self, value: float, animated: bool = True) -> None:
+        """
+        @brief Switch to determinate mode and smoothly advance toward target fraction.
+        @param value Progress fraction in [0.0, 1.0].
+        @param animated Whether to animate transitions when visible.
+        """
+        target = max(0.0, min(1.0, float(value)))
+        self._indeterminate = False
+        self._phase_anim.stop()
+        if self._shimmer_anim.state() != QPropertyAnimation.State.Running:
+            self._shimmer_phase = 0.0
+            self._shimmer_anim.start()
+        if animated and self.isVisible():
+            self._progress_anim.stop()
+            self._progress_anim.setStartValue(self._progress)
+            self._progress_anim.setEndValue(target)
+            self._progress_anim.start()
+        else:
+            self._progress_anim.stop()
+            self._progress = target
+            self.update()
+
+    def stop(self) -> None:
+        """
+        @brief Halt all animations and reset internal progress state.
+        """
+        self._phase_anim.stop()
+        self._shimmer_anim.stop()
+        self._progress_anim.stop()
+        self._indeterminate = True
+        self._progress = 0.0
+        self._phase = 0.0
+        self._shimmer_phase = 0.0
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        """
+        @brief Paint anti-aliased capsule track, gradient fill, shimmer sweep, and crisp hairline border.
+        """
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        w = float(self.width())
+        h = float(self.height())
+        track_rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
+        r = track_rect.height() / 2.0
+
+        clip_path = QPainterPath()
+        clip_path.addRoundedRect(track_rect, r, r)
+
+        p.save()
+        p.setClipPath(clip_path)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(self.TRACK_COLOR))
+        p.drawRoundedRect(track_rect, r, r)
+
+        if self._indeterminate:
+            seg_w = max(36.0, track_rect.width() * 0.34)
+            x = track_rect.left() - seg_w + (track_rect.width() + seg_w) * self._phase
+            grad = QLinearGradient(x, 0.0, x + seg_w, 0.0)
+            grad.setColorAt(0.0, QColor("#60a5fa"))
+            grad.setColorAt(0.45, self.GRAD_START)
+            grad.setColorAt(1.0, self.GRAD_END)
+            p.setBrush(QBrush(grad))
+            p.drawRoundedRect(
+                QRectF(x, track_rect.top(), seg_w, track_rect.height()), r, r
+            )
+        elif self._progress > 0.0:
+            fill_w = min(track_rect.width(), max(track_rect.height(), track_rect.width() * self._progress))
+            fill_rect = QRectF(track_rect.left(), track_rect.top(), fill_w, track_rect.height())
+            grad = QLinearGradient(fill_rect.left(), 0.0, fill_rect.right(), 0.0)
+            grad.setColorAt(0.0, self.GRAD_START)
+            grad.setColorAt(1.0, self.GRAD_END)
+            p.setBrush(QBrush(grad))
+            p.drawRoundedRect(fill_rect, r, r)
+
+            if fill_w > 10.0:
+                fill_clip = QPainterPath()
+                fill_clip.addRoundedRect(fill_rect, r, r)
+                p.setClipPath(fill_clip, Qt.ClipOperation.IntersectClip)
+                shimmer_w = max(28.0, fill_w * 0.45)
+                sx = fill_rect.left() - shimmer_w + (fill_w + shimmer_w) * self._shimmer_phase
+                shimmer_grad = QLinearGradient(sx, 0.0, sx + shimmer_w, 0.0)
+                shimmer_grad.setColorAt(0.0, QColor(255, 255, 255, 0))
+                shimmer_grad.setColorAt(0.5, QColor(255, 255, 255, 95))
+                shimmer_grad.setColorAt(1.0, QColor(255, 255, 255, 0))
+                p.setBrush(QBrush(shimmer_grad))
+                p.drawRect(QRectF(sx, fill_rect.top(), shimmer_w, fill_rect.height()))
+        p.restore()
+
+        p.setPen(QPen(self.TRACK_BORDER, 0.75))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(track_rect, r, r)
 
 
 class PortItemDelegate(QStyledItemDelegate):
@@ -983,7 +1403,7 @@ class CustomTitleBar(QFrame):
         self._drag_pos = None
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(14, 0, 8, 0)
+        layout.setContentsMargins(20, 0, 8, 0)
         layout.setSpacing(4)
 
         self.lbl_title = QLabel(title, self)
@@ -991,9 +1411,10 @@ class CustomTitleBar(QFrame):
         layout.addWidget(self.lbl_title)
         layout.addStretch()
 
-        self.btn_close = QPushButton("✕", self)
+        self.btn_close = _TitleCloseButton(self)
         self.btn_close.setObjectName("btn_win_close")
         self.btn_close.setFixedSize(26, 26)
+        self.btn_close.setAccessibleName("Close window")
         self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
         if parent is not None:
             self.btn_close.clicked.connect(parent.close)

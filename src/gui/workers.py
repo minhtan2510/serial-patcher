@@ -74,7 +74,7 @@ class CommandWorker(QThread):
             if rc == 0:
                 if not has_done:
                     self.log_signal.emit(f"[OK] {self.task_name}")
-                self.finished_signal.emit(True, f"{self.task_name} OK")
+                self.finished_signal.emit(True, f"{self.task_name} Succeed")
             elif rc in (126, 127):
                 self.log_signal.emit(f"[WARN] {self.task_name} cancelled")
                 self.finished_signal.emit(False, "Cancelled")
@@ -132,7 +132,7 @@ class BatchCommandWorker(QThread):
 
         if all_ok:
             self.log_signal.emit(f"[OK] {self.task_name}")
-            self.finished_signal.emit(True, f"{self.task_name} OK")
+            self.finished_signal.emit(True, f"{self.task_name} Succeed")
         else:
             self.finished_signal.emit(False, f"{self.task_name} failed")
 
@@ -239,7 +239,7 @@ class ResetWorker(QThread):
 
             self.log_signal.emit(f"[OK] Reset {self.port} ({reset_pin.upper()}, {mode})")
             success = True
-            msg = f"Reset {self.port} OK"
+            msg = f"Reset {self.port} Succeed"
 
         except Exception as exc:
             self.log_signal.emit(f"[ERR] Reset {self.port}: {exc}")

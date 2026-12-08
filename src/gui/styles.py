@@ -2,13 +2,13 @@
 Unified Light Mode palette, QSS stylesheets, and status badge helpers.
 """
 
-COLOR_BG = "#f8fafc"              # Slate 50
-COLOR_SURFACE = "#ffffff"         # Pure white
+COLOR_BG = "#f1f5f9"              # Slate 100 canvas contrast
+COLOR_SURFACE = "#ffffff"         # Pure white card surface
 COLOR_SURFACE_ALT = "#f8fafc"     # Subtle header surface
 COLOR_SURFACE_HOVER = "#f1f5f9"   # Slate 100
 COLOR_BORDER = "#e2e8f0"          # Slate 200
 COLOR_BORDER_SUBTLE = "#f1f5f9"   # Slate 100
-COLOR_CARD_BORDER = "#cbd5e1"     # Slate 300
+COLOR_CARD_BORDER = "#dce3ec"     # Crisp soft Slate border
 
 COLOR_TEXT_PRIMARY = "#0f172a"    # Slate 900
 COLOR_TEXT_MUTED = "#475569"      # Slate 600
@@ -71,7 +71,7 @@ def status_badge_style(state: str) -> str:
 
 MAIN_WINDOW_STYLESHEET = """
     QWidget {
-        background-color: #f8fafc;
+        background-color: #f1f5f9;
         color: #0f172a;
         font-family: 'SF Pro Display', 'Inter', 'Ubuntu', 'DejaVu Sans', sans-serif;
     }
@@ -80,19 +80,19 @@ MAIN_WINDOW_STYLESHEET = """
         border: none;
     }
     QFrame#window_frame {
-        background-color: #f8fafc;
+        background-color: #f1f5f9;
         border: 1px solid #cbd5e1;
         border-radius: 12px;
     }
     QFrame#title_bar {
-        background-color: #f1f5f9;
+        background-color: #ffffff;
         border: none;
         border-bottom: 1px solid #e2e8f0;
         border-top-left-radius: 11px;
         border-top-right-radius: 11px;
     }
     QWidget#window_body {
-        background-color: #f8fafc;
+        background-color: #f1f5f9;
         border: none;
         border-bottom-left-radius: 11px;
         border-bottom-right-radius: 11px;
@@ -100,41 +100,54 @@ MAIN_WINDOW_STYLESHEET = """
     QLabel#lbl_window_title {
         background: transparent;
         border: none;
-        color: #1e293b;
+        color: #0f172a;
         font-size: 12px;
-        font-weight: bold;
+        font-weight: 600;
+        letter-spacing: 0.1px;
     }
     QPushButton#btn_win_close {
         background: transparent;
         border: none;
         border-radius: 6px;
-        color: #334155;
-        font-size: 13px;
-        font-weight: bold;
+        color: #475569;
     }
     QPushButton#btn_win_close:hover {
         background-color: #fee2e2;
         color: #dc2626;
     }
+    QPushButton#btn_win_close:pressed {
+        background-color: #fecaca;
+        color: #b91c1c;
+    }
     QFrame#control_card, QFrame#log_card {
         background-color: #ffffff;
-        border: 1px solid #cbd5e1;
+        border: 1px solid #dce3ec;
         border-radius: 12px;
+    }
+    QLabel#lbl_switch {
+        background: transparent;
+        border: none;
+        color: #334155;
+        font-size: 11.5px;
+        font-weight: 500;
+    }
+    QLabel#lbl_switch:disabled {
+        color: #94a3b8;
     }
     QFrame#log_header {
         background-color: #f8fafc;
         border: none;
         border-bottom: 1px solid #e2e8f0;
-        border-top-left-radius: 12px;
-        border-top-right-radius: 12px;
+        border-top-left-radius: 11px;
+        border-top-right-radius: 11px;
     }
     QLabel#lbl_log_title {
         background: transparent;
         border: none;
-        color: #334155;
-        font-size: 11px;
+        color: #475569;
+        font-size: 10.5px;
         font-weight: 700;
-        letter-spacing: 0.4px;
+        letter-spacing: 0.6px;
     }
     QPushButton#btn_log_action {
         background: transparent;
@@ -142,16 +155,16 @@ MAIN_WINDOW_STYLESHEET = """
         color: #475569;
         font-size: 11px;
         font-weight: 600;
-        padding: 2px 6px;
-        border-radius: 4px;
+        padding: 3px 8px;
+        border-radius: 5px;
     }
     QPushButton#btn_log_action:hover {
-        background: transparent;
-        color: #2563eb;
+        background-color: #e2e8f0;
+        color: #0f172a;
     }
     QPushButton#btn_log_action:pressed {
-        background: transparent;
-        color: #1d4ed8;
+        background-color: #cbd5e1;
+        color: #0f172a;
     }
     QPushButton#btn_log_action:disabled {
         background: transparent;
@@ -159,8 +172,8 @@ MAIN_WINDOW_STYLESHEET = """
     }
     QPushButton#btn_log_action[copied="true"],
     QPushButton#btn_log_action[copied="true"]:hover {
-        background: transparent;
-        color: #047857;
+        background-color: #d1fae5;
+        color: #065f46;
     }
     QComboBox {
         background-color: transparent;
@@ -203,18 +216,18 @@ MAIN_WINDOW_STYLESHEET = """
     }
     QPushButton#btn_reset, QPushButton#btn_settings {
         background-color: transparent;
-        color: #64748b;
+        color: #475569;
         border: 1px solid transparent;
         outline: none;
-        padding: 2px 8px;
-        font-size: 11px;
+        padding: 4px 10px;
+        font-size: 11.5px;
         font-weight: 500;
     }
     QPushButton#btn_reset:hover, QPushButton#btn_settings:hover {
-        color: #334155;
+        color: #0f172a;
     }
     QPushButton#btn_reset:disabled, QPushButton#btn_settings:disabled {
-        color: #cbd5e1;
+        color: #94a3b8;
     }
     QPushButton#btn_patch {
         background-color: transparent;
@@ -230,7 +243,7 @@ MAIN_WINDOW_STYLESHEET = """
     }
     QPushButton#btn_restore {
         background-color: transparent;
-        color: #475569;
+        color: #334155;
         border: 1px solid transparent;
         outline: none;
         padding: 8px 12px;
@@ -247,7 +260,7 @@ MAIN_WINDOW_STYLESHEET = """
         background-color: transparent;
         color: #0f172a;
         border: none;
-        padding: 8px 12px;
+        padding: 10px 14px;
         font-family: 'SF Mono', 'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace;
         font-size: 11.5px;
     }
@@ -303,22 +316,22 @@ DIALOG_BUTTONS_STYLESHEET = """
 PREFERENCES_DIALOG_STYLESHEET = """
     QFrame#preferences_card {
         background-color: #ffffff;
-        border: 1px solid #cbd5e1;
+        border: 1px solid #dce3ec;
         border-radius: 12px;
     }
     QLabel#preferences_title {
         font-size: 15px;
-        font-weight: bold;
+        font-weight: 700;
         color: #0f172a;
         background-color: transparent;
     }
     QLabel#preferences_section_title {
         background: transparent;
         border: none;
-        color: #334155;
-        font-size: 11px;
+        color: #475569;
+        font-size: 10.5px;
         font-weight: 700;
-        letter-spacing: 0.4px;
+        letter-spacing: 0.6px;
     }
     QFrame#preferences_divider {
         background-color: #e2e8f0;
@@ -370,12 +383,12 @@ PREFERENCES_DIALOG_STYLESHEET = """
 CONFIRM_DIALOG_STYLESHEET = """
     QFrame#confirm_card {
         background-color: #ffffff;
-        border: 1px solid #cbd5e1;
+        border: 1px solid #dce3ec;
         border-radius: 12px;
     }
     QLabel#confirm_title {
         font-size: 15px;
-        font-weight: bold;
+        font-weight: 700;
         color: #0f172a;
         background-color: transparent;
     }

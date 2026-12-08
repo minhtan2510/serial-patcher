@@ -81,7 +81,7 @@ def main() -> None:
     @brief Launch Serial Patcher GUI with single-instance IPC enforcement.
     """
     if not os.path.isfile(CORE_SCRIPT):
-        print(f"Error: Missing core script: {CORE_SCRIPT}")
+        print(f"[ERR] Missing core script: {CORE_SCRIPT}")
         sys.exit(1)
 
     app = QApplication(sys.argv)
