@@ -9,7 +9,7 @@ import os
 import sys
 
 APP_NAME = "Serial Patcher"
-APP_VERSION = "v2.1"
+APP_VERSION = "v2.2"
 APP_SLUG = "serial-patcher"
 BINARY_NAME = "Serial_Patcher"
 
