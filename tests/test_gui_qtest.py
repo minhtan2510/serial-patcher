@@ -609,3 +609,70 @@ def test_qtest_status_pill_thin_border_and_state_palette(active_app, qapp):
 
     pixmap = pill.grab()
     assert not pixmap.isNull()
+
+
+def test_qtest_stale_port_lock_result_ignored(active_app):
+    current_req = active_app._port_lock_req_id
+    active_app._on_port_lock_result(current_req - 1, "/dev/ttyUSB0", "9999", "minicom")
+    assert active_app.is_port_locked is False
+
+    active_app._on_port_lock_result(current_req, "/dev/ttyUSB1", "9999", "minicom")
+    assert active_app.is_port_locked is False
+
+    active_app._on_port_lock_result(current_req, "/dev/ttyUSB0", "9999", "minicom")
+    assert active_app.is_port_locked is True
+    assert "minicom (PID 9999)" in active_app.lbl_port_warning.text()
+
+
+def test_qtest_tray_snapshot_deduplication(active_app, monkeypatch):
+    monkeypatch.setattr(app_mod.QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: True))
+    monkeypatch.setattr(app_mod.QSystemTrayIcon, "show", lambda self: None)
+    monkeypatch.setattr(app_mod.QSystemTrayIcon, "setIcon", lambda self, icon: None)
+
+    active_app.devices = [
+        {"port": "/dev/ttyUSB0", "driver": "cp210x", "desc": "CP2102N"},
+        {"port": "/dev/ttyACM0", "driver": "cdc_acm", "desc": "STM32"},
+    ]
+    active_app.combo_ports.blockSignals(True)
+    active_app.combo_ports.clear()
+    active_app.combo_ports.addItems(["/dev/ttyUSB0", "/dev/ttyACM0"])
+    active_app.combo_ports.setCurrentIndex(0)
+    active_app.combo_ports.blockSignals(False)
+
+    active_app._setup_tray()
+    assert active_app.tray is not None
+
+    tooltip_calls = []
+    menu_clear_calls = []
+    orig_set_tooltip = active_app.tray.setToolTip
+    orig_clear = active_app.tray_switch_menu.clear
+
+    monkeypatch.setattr(
+        active_app.tray,
+        "setToolTip",
+        lambda tip: (tooltip_calls.append(tip), orig_set_tooltip(tip)),
+    )
+    monkeypatch.setattr(
+        active_app.tray_switch_menu,
+        "clear",
+        lambda: (menu_clear_calls.append(1), orig_clear()),
+    )
+
+    # First call with unchanged state after _setup_tray must skip redundant DBus/menu rebuilds
+    active_app._update_tray()
+    assert tooltip_calls == []
+    assert menu_clear_calls == []
+
+    # Changing device state must trigger exactly one tray + submenu update, not two
+    active_app.current_protected = False
+    active_app._update_tray()
+    active_app._update_tray()
+    assert len(tooltip_calls) == 1
+    assert len(menu_clear_calls) == 0
+
+    # Changing selected port must trigger exactly one submenu rebuild
+    active_app.combo_ports.setCurrentIndex(1)
+    active_app._update_tray()
+    active_app._update_tray()
+    assert len(tooltip_calls) == 2
+    assert len(menu_clear_calls) == 1

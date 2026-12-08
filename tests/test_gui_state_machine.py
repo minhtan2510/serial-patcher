@@ -66,13 +66,17 @@ def test_state_transitions_stock_inactive_active(shield_app, monkeypatch):
     assert shield_app.btn_restore.isEnabled()
 
 
-def test_port_in_use_locks_patch_and_restore(shield_app, monkeypatch):
+def test_port_in_use_locks_patch_and_restore(shield_app, qapp, monkeypatch):
     monkeypatch.setattr(app_mod, "list_serial_ports", lambda *_: ["ttyUSB0"])
     monkeypatch.setattr(app_mod, "get_port_metadata", lambda *_: ("ftdi_sio", "FT232R"))
     monkeypatch.setattr(app_mod, "check_port_lock", lambda *_: ("4120", "minicom"))
     monkeypatch.setattr(app_mod, "read_driver_shield_state", lambda *_: (False, False))
 
     shield_app.refresh_devices()
+    for w in list(shield_app._port_lock_workers):
+        w.wait(1500)
+    qapp.processEvents()
+
     assert shield_app.is_port_locked is True
     assert "minicom (PID 4120)" in shield_app.lbl_port_warning.text()
     assert shield_app.port_warning.isVisible()

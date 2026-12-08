@@ -61,7 +61,7 @@ from widgets import (
     format_log_line,
     split_step_status,
 )
-from workers import BatchCommandWorker, CommandWorker, ResetWorker, UdevHotplugMonitor
+from workers import BatchCommandWorker, CommandWorker, PortLockWorker, ResetWorker, UdevHotplugMonitor
 
 
 class UARTShieldApp(QWidget):
@@ -87,10 +87,15 @@ class UARTShieldApp(QWidget):
         self.worker = None
         self._force_quit = False
         self._tray_last_state = ""
+        self._tray_last_snapshot = None
+        self._tray_switch_last_snapshot = None
         self.tray = None
         self._tray_icons: dict[str, QIcon] = {}
         self.config = load_user_config()
         self._last_tray_click_time = 0.0
+        self._port_lock_req_id = 0
+        self._port_lock_workers: list[PortLockWorker] = []
+        self._last_checked_lock_port = ""
 
         self._setup_window()
         self._build_ui()
@@ -607,6 +612,78 @@ class UARTShieldApp(QWidget):
             return None, None
         return check_port_lock(port_path)
 
+    def _apply_port_lock_state(self, lock_pid, lock_name):
+        """
+        @brief Apply port-in-use banner and Patch/Restore gating from lock check result.
+        @param lock_pid Holding process PID string or None.
+        @param lock_name Holding process name or None.
+        """
+        if lock_pid:
+            self.is_port_locked = True
+            lock_msg = f"Port is in use by {lock_name} (PID {lock_pid}). Close the application first."
+            self.lbl_port_warning.setText(f"Port in use: {lock_name} (PID {lock_pid})")
+            self._set_warning_visible(True)
+            self.btn_patch.setEnabled(False)
+            self.btn_patch.setToolTip(lock_msg)
+            self.btn_restore.setEnabled(False)
+            self.btn_restore.setToolTip(lock_msg)
+        else:
+            self.is_port_locked = False
+            self._set_warning_visible(False)
+            self.btn_patch.setToolTip("")
+            driver = self._get_current_driver() if self.devices else ""
+            if self.current_param_exists and driver:
+                self.btn_restore.setToolTip(f"Restore stock kernel driver for '{driver}'")
+            else:
+                self.btn_restore.setToolTip("")
+
+            if self.devices and not self.is_operating:
+                self.btn_patch.setEnabled(not self.current_param_exists)
+                self.btn_restore.setEnabled(self.current_param_exists)
+            else:
+                self.btn_patch.setEnabled(False)
+                self.btn_restore.setEnabled(False)
+
+    def _start_port_lock_check(self, port_path: str):
+        """
+        @brief Run check_port_lock asynchronously without blocking the Qt UI event loop.
+        @param port_path Serial device path to probe.
+        """
+        self._port_lock_req_id += 1
+        req_id = self._port_lock_req_id
+        if not self.isVisible() or not port_path:
+            self._apply_port_lock_state(None, None)
+            return
+
+        worker = PortLockWorker(req_id, port_path, checker=check_port_lock, parent=self)
+        self._port_lock_workers.append(worker)
+        worker.result_ready.connect(self._on_port_lock_result)
+        worker.finished.connect(lambda w=worker: self._cleanup_port_lock_worker(w))
+        worker.start()
+
+    def _on_port_lock_result(self, req_id: int, port_path: str, lock_pid, lock_name):
+        """
+        @brief Handle async port lock check completion while dropping stale responses.
+        @param req_id Request ID of the finished check.
+        @param port_path Device path that was checked.
+        @param lock_pid Process ID holding the port or None.
+        @param lock_name Process command name holding the port or None.
+        """
+        if req_id != self._port_lock_req_id or not self.isVisible():
+            return
+        if self._get_current_port() != port_path:
+            return
+        self._apply_port_lock_state(lock_pid, lock_name)
+
+    def _cleanup_port_lock_worker(self, worker: PortLockWorker):
+        """
+        @brief Release completed PortLockWorker reference.
+        @param worker Finished PortLockWorker instance.
+        """
+        if worker in self._port_lock_workers:
+            self._port_lock_workers.remove(worker)
+        worker.deleteLater()
+
     def _on_device_selected(self):
         self._update_selected_info()
 
@@ -627,17 +704,8 @@ class UARTShieldApp(QWidget):
         self.lbl_driver_pill.setText(self._format_driver_name(driver))
         self.lbl_driver_pill.show()
 
-        lock_pid, lock_name = self._check_port_lock(port)
-        if lock_pid:
-            self.is_port_locked = True
-            lock_msg = f"Port is in use by {lock_name} (PID {lock_pid}). Close the application first."
-            self.lbl_port_warning.setText(f"Port in use: {lock_name} (PID {lock_pid})")
-            self._set_warning_visible(True)
-            self.btn_patch.setEnabled(False)
-            self.btn_patch.setToolTip(lock_msg)
-            self.btn_restore.setEnabled(False)
-            self.btn_restore.setToolTip(lock_msg)
-        else:
+        if port != self._last_checked_lock_port:
+            self._last_checked_lock_port = port
             self.is_port_locked = False
             self._set_warning_visible(False)
             self.btn_patch.setToolTip("")
@@ -664,17 +732,22 @@ class UARTShieldApp(QWidget):
             self.btn_patch.setText("Patch Driver")
             self.btn_patch.setEnabled(False)
             self.btn_restore.setText("Restore")
-            self.btn_restore.setToolTip(f"Restore stock kernel driver for '{driver}'")
+            if not self.is_port_locked:
+                self.btn_restore.setToolTip(f"Restore stock kernel driver for '{driver}'")
         else:
             self._set_stock_state(driver)
 
-        if not self.is_port_locked and not self.is_operating:
+        if self.is_port_locked or self.is_operating:
+            self.btn_patch.setEnabled(False)
+            self.btn_restore.setEnabled(False)
+        else:
             if self.current_param_exists:
                 self.btn_restore.setEnabled(True)
             else:
                 self.btn_patch.setEnabled(True)
 
         self._update_tray()
+        self._start_port_lock_check(port)
 
     def _set_patch_btn_mode(self, is_secondary: bool):
         self.btn_patch.setProperty("secondary", is_secondary)
@@ -709,6 +782,8 @@ class UARTShieldApp(QWidget):
         """
         @brief Update UI when no serial hardware is connected.
         """
+        self._port_lock_req_id += 1
+        self._last_checked_lock_port = ""
         self.current_param_exists = False
         self.current_protected = False
         self.is_port_locked = False
@@ -838,31 +913,32 @@ class UARTShieldApp(QWidget):
         self.tray.activated.connect(self._on_tray_activated)
 
         self._tray_last_state = ""
+        self._tray_last_snapshot = None
+        self._tray_switch_last_snapshot = None
         self._update_tray()
         self.tray.show()
 
     def _update_tray_switch_menu(self):
         """
-        @brief Populate the Switch Port tray submenu when multiple devices are connected.
+        @brief Populate the Switch Port tray submenu only when entries or state changed.
         """
         if not hasattr(self, "tray_switch_menu"):
             return
 
-        self.tray_switch_menu.clear()
         if len(self.devices) <= 1:
+            switch_snapshot = ("hidden",)
+            if switch_snapshot == self._tray_switch_last_snapshot:
+                return
+            self._tray_switch_last_snapshot = switch_snapshot
+            self.tray_switch_menu.clear()
             self.tray_switch_action.setVisible(False)
             if hasattr(self, "tray_switch_separator"):
                 self.tray_switch_separator.setVisible(False)
             return
 
-        self.tray_switch_action.setVisible(True)
-        if hasattr(self, "tray_switch_separator"):
-            self.tray_switch_separator.setVisible(True)
-        self.tray_switch_menu.setEnabled(not self.is_operating)
         current_idx = self.combo_ports.currentIndex()
-        group = QActionGroup(self.tray_switch_menu)
-        group.setExclusive(True)
         state_cache: dict[str, str] = {}
+        entries: list[tuple[int, str, str, str, bool]] = []
 
         for idx, dev in enumerate(self.devices):
             driver = dev["driver"]
@@ -878,9 +954,25 @@ class UARTShieldApp(QWidget):
                 state_cache[driver] = status_text
 
             driver_label = self._format_driver_name(driver)
-            act = self.tray_switch_menu.addAction(f"{dev['port']} ({driver_label}) · {status_text}")
+            entries.append((idx, dev["port"], driver_label, status_text, idx == current_idx))
+
+        switch_snapshot = ("visible", not self.is_operating, tuple(entries))
+        if switch_snapshot == self._tray_switch_last_snapshot:
+            return
+        self._tray_switch_last_snapshot = switch_snapshot
+
+        self.tray_switch_menu.clear()
+        self.tray_switch_action.setVisible(True)
+        if hasattr(self, "tray_switch_separator"):
+            self.tray_switch_separator.setVisible(True)
+        self.tray_switch_menu.setEnabled(not self.is_operating)
+        group = QActionGroup(self.tray_switch_menu)
+        group.setExclusive(True)
+
+        for idx, dev_port, driver_label, status_text, checked in entries:
+            act = self.tray_switch_menu.addAction(f"{dev_port} ({driver_label}) · {status_text}")
             act.setCheckable(True)
-            act.setChecked(idx == current_idx)
+            act.setChecked(checked)
             act.triggered.connect(lambda _checked=False, target_idx=idx: self.combo_ports.setCurrentIndex(target_idx))
             group.addAction(act)
 
@@ -930,31 +1022,47 @@ class UARTShieldApp(QWidget):
             toggle_checked = False
             toggle_enabled = True
 
-        if state != self._tray_last_state:
-            cached_icon = self._tray_icons.get(state)
-            if cached_icon is None:
-                cached_icon = make_tray_icon(state)
-                self._tray_icons[state] = cached_icon
-            self.tray.setIcon(cached_icon)
-            self._tray_last_state = state
+        toggle_final_enabled = toggle_enabled and not self.is_operating
+        reset_final_enabled = bool(port and self.devices and not self.is_operating)
+        tray_snapshot = (
+            state,
+            port_label,
+            status_label,
+            tooltip,
+            toggle_checked,
+            toggle_final_enabled,
+            reset_final_enabled,
+        )
 
-        self.tray.setToolTip(tooltip)
-        self.tray_act_device.setText(port_label)
-        self.tray_act_device.setIcon(QIcon())
-        if status_label:
-            status_icon = self._tray_status_icons.get(state)
-            if status_icon is None:
-                status_icon = make_status_dot_icon(state)
-                self._tray_status_icons[state] = status_icon
-            self.tray_act_status.setText(status_label)
-            self.tray_act_status.setIcon(status_icon)
-            self.tray_act_status.setVisible(True)
-        else:
-            self.tray_act_status.setIcon(QIcon())
-            self.tray_act_status.setVisible(False)
-        self.tray_act_toggle.setChecked(toggle_checked)
-        self.tray_act_toggle.setEnabled(toggle_enabled and not self.is_operating)
-        self.tray_act_reset.setEnabled(bool(port and self.devices and not self.is_operating))
+        if tray_snapshot != self._tray_last_snapshot:
+            self._tray_last_snapshot = tray_snapshot
+
+            if state != self._tray_last_state:
+                cached_icon = self._tray_icons.get(state)
+                if cached_icon is None:
+                    cached_icon = make_tray_icon(state)
+                    self._tray_icons[state] = cached_icon
+                self.tray.setIcon(cached_icon)
+                self._tray_last_state = state
+
+            self.tray.setToolTip(tooltip)
+            self.tray_act_device.setText(port_label)
+            self.tray_act_device.setIcon(QIcon())
+            if status_label:
+                status_icon = self._tray_status_icons.get(state)
+                if status_icon is None:
+                    status_icon = make_status_dot_icon(state)
+                    self._tray_status_icons[state] = status_icon
+                self.tray_act_status.setText(status_label)
+                self.tray_act_status.setIcon(status_icon)
+                self.tray_act_status.setVisible(True)
+            else:
+                self.tray_act_status.setIcon(QIcon())
+                self.tray_act_status.setVisible(False)
+            self.tray_act_toggle.setChecked(toggle_checked)
+            self.tray_act_toggle.setEnabled(toggle_final_enabled)
+            self.tray_act_reset.setEnabled(reset_final_enabled)
+
         self._update_tray_switch_menu()
 
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason):
@@ -1009,7 +1117,11 @@ class UARTShieldApp(QWidget):
             self.refresh_timer.setInterval(12000)
             trim_memory()
         else:
-            if hasattr(self, "hotplug_monitor") and self.hotplug_monitor.isRunning():
+            self._port_lock_req_id += 1
+            for w in list(getattr(self, "_port_lock_workers", [])):
+                if w.isRunning():
+                    w.wait(1500)
+            if hasattr(self, "hotplug_monitor"):
                 self.hotplug_monitor.stop()
             event.accept()
 

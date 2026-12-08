@@ -3,6 +3,7 @@ Unit tests for sysfs/udev scanner, config persistence, netlink parser, and log f
 """
 
 import os
+import subprocess
 from unittest.mock import patch
 
 import constants
@@ -135,10 +136,17 @@ def test_check_port_lock(tmp_path):
     class FakeRes:
         stdout = " 4120 \n"
 
-    with patch("scanner.subprocess.run", return_value=FakeRes()):
+    with patch("scanner.subprocess.run", return_value=FakeRes()) as mock_run:
         pid, comm = scanner.check_port_lock("/dev/ttyUSB0", proc_root=str(proc))
     assert pid == "4120"
     assert comm == "minicom"
+    assert mock_run.call_args.kwargs["timeout"] == 1.5
+
+    with patch(
+        "scanner.subprocess.run",
+        side_effect=subprocess.TimeoutExpired(["fuser", "/dev/ttyUSB0"], 1.5),
+    ):
+        assert scanner.check_port_lock("/dev/ttyUSB0", proc_root=str(proc)) == (None, None)
 
 
 def test_parse_netlink_uevent():

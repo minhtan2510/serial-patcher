@@ -3,6 +3,7 @@ Unit tests for tray icon rendering, autostart desktop entry, and background work
 """
 
 import errno
+import select
 from unittest.mock import MagicMock
 
 from PyQt6.QtCore import QSize
@@ -173,3 +174,64 @@ def test_reset_worker_ebusy_logs_rebuild_hint(qapp, monkeypatch):
     assert logs[0].startswith("[ERR] Reset /dev/ttyUSB0:")
     assert logs[1] == "[INFO] Port busy — rebuild driver for sysfs reset"
     assert results[0][0] is False
+
+
+def test_port_lock_worker_emits_tuple(qapp):
+    pw = workers.PortLockWorker(
+        request_id=7,
+        port_path="/dev/ttyUSB0",
+        checker=lambda path: ("4242", "picocom") if path == "/dev/ttyUSB0" else (None, None),
+    )
+    emitted = []
+    pw.result_ready.connect(lambda req_id, path, pid, comm: emitted.append((req_id, path, pid, comm)))
+    pw.run()
+    assert emitted == [(7, "/dev/ttyUSB0", "4242", "picocom")]
+
+    pw_err = workers.PortLockWorker(
+        request_id=8,
+        port_path="/dev/ttyUSB1",
+        checker=MagicMock(side_effect=RuntimeError("boom")),
+    )
+    emitted_err = []
+    pw_err.result_ready.connect(lambda *args: emitted_err.append(args))
+    pw_err.run()
+    assert emitted_err == [(8, "/dev/ttyUSB1", None, None)]
+
+
+def test_udev_hotplug_monitor_wakeup_pipe_shutdown(qapp, monkeypatch):
+    class FakeSock:
+        def __init__(self):
+            self.closed = False
+
+        def bind(self, _addr):
+            pass
+
+        def setblocking(self, _flag):
+            pass
+
+        def fileno(self):
+            return 999
+
+        def close(self):
+            self.closed = True
+
+    fake_sock = FakeSock()
+    monkeypatch.setattr(workers.socket, "socket", lambda *args: fake_sock)
+
+    def fake_select(rlist, wlist, xlist, timeout=None):
+        assert timeout is None
+        assert len(rlist) == 2
+        real_r, _, _ = select.select([rlist[1]], [], [], 2.0)
+        return real_r, [], []
+
+    monkeypatch.setattr(workers.select, "select", fake_select)
+
+    mon = workers.UdevHotplugMonitor()
+    assert mon._wake_r is not None and mon._wake_w is not None
+    mon.start()
+    mon.stop()
+
+    assert not mon.isRunning()
+    assert fake_sock.closed is True
+    assert mon._wake_r is None
+    assert mon._wake_w is None

@@ -179,11 +179,16 @@ def scan_devices(
     return result
 
 
-def check_port_lock(port_path: str, proc_root: str = "/proc") -> tuple[Optional[str], Optional[str]]:
+def check_port_lock(
+    port_path: str,
+    proc_root: str = "/proc",
+    timeout: float = 1.5,
+) -> tuple[Optional[str], Optional[str]]:
     """
     @brief Check if an active process holds an open file descriptor on the port.
     @param port_path Device path (e.g. '/dev/ttyUSB0').
     @param proc_root Procfs root path (default '/proc').
+    @param timeout Subprocess timeout in seconds (default 1.5).
     @return Tuple (pid, process_name) or (None, None).
     """
     try:
@@ -192,6 +197,7 @@ def check_port_lock(port_path: str, proc_root: str = "/proc") -> tuple[Optional[
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            timeout=timeout,
         )
         pids = res.stdout.strip().split()
         if pids:

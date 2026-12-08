@@ -17,7 +17,7 @@ import time
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from constants import CORE_SCRIPT
-from scanner import parse_netlink_uevent
+from scanner import check_port_lock, parse_netlink_uevent
 
 ANSI_ESCAPE_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 
@@ -259,6 +259,37 @@ class ResetWorker(QThread):
             self.finished_signal.emit(success, msg)
 
 
+class PortLockWorker(QThread):
+    """
+    @brief Background worker to probe whether a serial port is held by another process.
+    """
+    result_ready = pyqtSignal(int, str, object, object)
+
+    def __init__(self, request_id: int, port_path: str, checker=None, parent=None):
+        """
+        @brief Initialize port lock check worker.
+        @param request_id Monotonic request identifier for stale-result filtering.
+        @param port_path Serial device path (e.g. '/dev/ttyUSB0').
+        @param checker Optional callable matching check_port_lock(port_path).
+        @param parent Optional parent QObject.
+        """
+        super().__init__(parent)
+        self.request_id = request_id
+        self.port_path = port_path
+        self._checker = checker
+
+    def run(self):
+        """
+        @brief Execute check_port_lock off the UI thread and emit the result tuple.
+        """
+        checker = self._checker or check_port_lock
+        try:
+            pid, proc_name = checker(self.port_path)
+        except Exception:
+            pid, proc_name = None, None
+        self.result_ready.emit(self.request_id, self.port_path, pid, proc_name)
+
+
 class UdevHotplugMonitor(QThread):
     """
     @brief Asynchronous kernel Netlink listener for zero-latency USB/UART hotplug detection.
@@ -267,12 +298,35 @@ class UdevHotplugMonitor(QThread):
 
     def __init__(self, parent=None):
         """
-        @brief Initialize hotplug monitor thread.
+        @brief Initialize hotplug monitor thread with a self-pipe for zero-wakeup idle wait.
         @param parent Optional parent QObject.
         """
         super().__init__(parent)
         self._running = True
         self._sock = None
+        self._wake_r = None
+        self._wake_w = None
+        try:
+            wake_r, wake_w = os.pipe()
+            os.set_blocking(wake_r, False)
+            os.set_blocking(wake_w, False)
+            self._wake_r = wake_r
+            self._wake_w = wake_w
+        except OSError:
+            self._close_wake_pipe()
+
+    def _close_wake_pipe(self):
+        """
+        @brief Safely close wakeup pipe file descriptors if still open.
+        """
+        for attr in ("_wake_r", "_wake_w"):
+            fd = getattr(self, attr, None)
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+                setattr(self, attr, None)
 
     def run(self):
         """
@@ -284,41 +338,69 @@ class UdevHotplugMonitor(QThread):
             self._sock.bind((0, 1))
             self._sock.setblocking(False)
         except Exception:
+            if self._sock:
+                try:
+                    self._sock.close()
+                except Exception:
+                    pass
+                self._sock = None
+            self._close_wake_pipe()
             return
 
-        while self._running:
-            try:
-                r, _, _ = select.select([self._sock], [], [], 0.5)
-                if not r or not self._running:
-                    continue
+        try:
+            while self._running:
+                try:
+                    if self._wake_r is not None:
+                        r, _, _ = select.select([self._sock, self._wake_r], [], [])
+                    else:
+                        r, _, _ = select.select([self._sock], [], [], 0.5)
 
-                data = self._sock.recv(4096)
-                if not data:
-                    continue
+                    if not r:
+                        continue
 
-                relevant, action, devname = parse_netlink_uevent(data)
-                if relevant:
-                    self.device_changed.emit(action, devname)
+                    if self._wake_r is not None and self._wake_r in r:
+                        try:
+                            os.read(self._wake_r, 64)
+                        except OSError:
+                            pass
+                        if not self._running:
+                            break
 
-            except Exception:
-                if not self._running:
-                    break
+                    if not self._running:
+                        break
 
-        if self._sock:
-            try:
-                self._sock.close()
-            except Exception:
-                pass
-            self._sock = None
+                    if self._sock in r:
+                        data = self._sock.recv(4096)
+                        if not data:
+                            continue
+
+                        relevant, action, devname = parse_netlink_uevent(data)
+                        if relevant:
+                            self.device_changed.emit(action, devname)
+
+                except Exception:
+                    if not self._running:
+                        break
+        finally:
+            if self._sock:
+                try:
+                    self._sock.close()
+                except Exception:
+                    pass
+                self._sock = None
+            self._close_wake_pipe()
 
     def stop(self):
         """
-        @brief Stop the monitor thread and close the underlying socket.
+        @brief Wake the monitor thread cleanly via pipe and wait for thread-owned cleanup.
         """
         self._running = False
-        if self._sock:
+        if self._wake_w is not None:
             try:
-                self._sock.close()
-            except Exception:
+                os.write(self._wake_w, b"\x01")
+            except OSError:
                 pass
-        self.wait(1000)
+        if self.isRunning():
+            self.wait(1000)
+        if not self.isRunning():
+            self._close_wake_pipe()
