@@ -25,7 +25,12 @@ from PyQt6.QtWidgets import (
 )
 
 from constants import DEFAULT_CONFIG, save_user_config
-from styles import CONFIRM_DIALOG_STYLESHEET, PREFERENCES_DIALOG_STYLESHEET
+from styles import (
+    CONFIRM_DIALOG_STYLESHEET,
+    PREFERENCES_DIALOG_STYLESHEET,
+    STATUS_BOX_BASE,
+    status_badge_palette,
+)
 
 
 def split_step_status(line: str) -> tuple[str, str, str] | None:
@@ -319,6 +324,60 @@ class SmoothButton(QPushButton):
         radius, fill, border, border_width = self._resolve_surface_style()
         painter = QPainter(self)
         paint_rounded_surface(painter, self.rect(), radius, fill, border, border_width)
+        painter.end()
+        super().paintEvent(event)
+
+
+class StatusPill(QLabel):
+    """
+    @brief QLabel status pill that paints an anti-aliased thin rounded surface and border.
+    """
+
+    BORDER_WIDTH = 0.75
+    CORNER_RADIUS = 10.0
+
+    def __init__(self, text: str = "", state: str = "checking", parent=None):
+        """
+        @brief Initialize the status pill widget.
+        @param text Initial label text.
+        @param state Initial visual state key ('active', 'inactive', 'stock', 'none', 'checking').
+        @param parent Optional parent widget.
+        """
+        super().__init__(text, parent)
+        self._state = state
+        self._bg_color = QColor()
+        self._border_color = QColor()
+        self.set_state(state)
+
+    def set_state(self, state: str) -> None:
+        """
+        @brief Update visual palette and text styling for the given status state.
+        @param state One of 'active', 'inactive', 'stock', 'none', 'checking'.
+        """
+        self._state = state
+        bg_hex, border_hex, text_hex = status_badge_palette(state)
+        self._bg_color = QColor(bg_hex)
+        self._border_color = QColor(border_hex)
+        self.setStyleSheet(
+            f"background-color: transparent; border: 1px solid transparent; "
+            f"color: {text_hex}; {STATUS_BOX_BASE}"
+        )
+        self.update()
+
+    def paintEvent(self, event):
+        """
+        @brief Paint anti-aliased pill background and thin border before label text.
+        @param event Qt paint event.
+        """
+        painter = QPainter(self)
+        paint_rounded_surface(
+            painter,
+            self.rect(),
+            self.CORNER_RADIUS,
+            self._bg_color,
+            self._border_color,
+            self.BORDER_WIDTH,
+        )
         painter.end()
         super().paintEvent(event)
 

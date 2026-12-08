@@ -48,7 +48,6 @@ from styles import (
     COLOR_BLUE_BTN,
     DRIVER_PILL_STYLE,
     MAIN_WINDOW_STYLESHEET,
-    status_badge_style,
 )
 from tray import make_status_dot_icon, make_tray_icon, write_autostart_entry
 from widgets import (
@@ -58,6 +57,7 @@ from widgets import (
     PortComboBox,
     PreferencesDialog,
     SmoothButton,
+    StatusPill,
     format_log_line,
     split_step_status,
 )
@@ -241,9 +241,8 @@ class UARTShieldApp(QWidget):
         status_row = QHBoxLayout()
         status_row.setSpacing(10)
 
-        self.lbl_pill = QLabel("CHECKING")
+        self.lbl_pill = StatusPill("CHECKING", state="checking")
         self.lbl_pill.setObjectName("lbl_pill")
-        self.lbl_pill.setStyleSheet(status_badge_style("checking"))
         status_row.addWidget(self.lbl_pill, alignment=Qt.AlignmentFlag.AlignVCenter)
 
         self.lbl_driver_pill = QLabel("")
@@ -651,13 +650,13 @@ class UARTShieldApp(QWidget):
             if is_protected:
                 self.current_protected = True
                 self.lbl_pill.setText("PATCH ACTIVE")
-                self.lbl_pill.setStyleSheet(status_badge_style("active"))
+                self.lbl_pill.set_state("active")
                 self.switch.setChecked(True)
                 self.switch.setEnabled(not self.is_operating)
             else:
                 self.current_protected = False
                 self.lbl_pill.setText("PATCH INACTIVE")
-                self.lbl_pill.setStyleSheet(status_badge_style("inactive"))
+                self.lbl_pill.set_state("inactive")
                 self.switch.setChecked(False)
                 self.switch.setEnabled(not self.is_operating)
 
@@ -690,7 +689,7 @@ class UARTShieldApp(QWidget):
         self.current_param_exists = False
         self.current_protected = False
         self.lbl_pill.setText("SYSTEM DEFAULT")
-        self.lbl_pill.setStyleSheet(status_badge_style("stock"))
+        self.lbl_pill.set_state("stock")
         self.lbl_driver_pill.setText(self._format_driver_name(driver))
         self.lbl_driver_pill.show()
         self.switch.setChecked(False, animated=False)
@@ -716,7 +715,7 @@ class UARTShieldApp(QWidget):
         self._set_warning_visible(False)
         self.btn_reset.setEnabled(False)
         self.lbl_pill.setText("NO DEVICE")
-        self.lbl_pill.setStyleSheet(status_badge_style("none"))
+        self.lbl_pill.set_state("none")
         self.lbl_driver_pill.hide()
         self.switch.setChecked(False, animated=False)
         self.switch.setEnabled(False)

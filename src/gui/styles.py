@@ -15,13 +15,13 @@ COLOR_TEXT_MUTED = "#475569"      # Slate 600
 COLOR_TEXT_DIM = "#64748b"        # Slate 500
 COLOR_TEXT_FAINT = "#94a3b8"      # Slate 400
 
-COLOR_EMERALD = "#047857"         # Emerald 700
-COLOR_EMERALD_BG = "#ecfdf5"      # Emerald 50 (soft-tinted)
-COLOR_EMERALD_BORDER = "#a7f3d0"  # Emerald 200
+COLOR_EMERALD = "#065f46"         # Emerald 800
+COLOR_EMERALD_BG = "#d1fae5"      # Emerald 100 (soft-tinted)
+COLOR_EMERALD_BORDER = "#6ee7b7"  # Emerald 300
 
-COLOR_AMBER = "#b45309"           # Amber 700
-COLOR_AMBER_BG = "#fffbeb"        # Amber 50 (soft-tinted)
-COLOR_AMBER_BORDER = "#fde68a"    # Amber 200
+COLOR_AMBER = "#92400e"           # Amber 800
+COLOR_AMBER_BG = "#fef3c7"        # Amber 100 (soft-tinted)
+COLOR_AMBER_BORDER = "#fcd34d"    # Amber 300
 
 COLOR_RED = "#dc2626"             # Red 600
 COLOR_RED_BG = "#fef2f2"          # Red 50
@@ -41,30 +41,31 @@ DRIVER_PILL_STYLE = (
 )
 
 
+def status_badge_palette(state: str) -> tuple[str, str, str]:
+    """
+    @brief Return soft-tinted (background, border, text) hex colors for a status badge.
+    @param state One of 'active', 'inactive', 'stock', 'none', 'checking'.
+    @return Tuple of (bg_hex, border_hex, text_hex).
+    """
+    if state == "active":
+        return COLOR_EMERALD_BG, COLOR_EMERALD_BORDER, COLOR_EMERALD
+    if state == "inactive":
+        return COLOR_AMBER_BG, COLOR_AMBER_BORDER, COLOR_AMBER
+    if state == "stock":
+        return "#f1f5f9", COLOR_CARD_BORDER, "#1e293b"
+    return "#f8fafc", COLOR_CARD_BORDER, "#334155"
+
+
 def status_badge_style(state: str) -> str:
     """
     @brief Return QSS stylesheet for the soft-tinted status badge.
     @param state One of 'active', 'inactive', 'stock', 'none', 'checking'.
     @return QSS string.
     """
-    if state == "active":
-        return (
-            f"background-color: {COLOR_EMERALD_BG}; color: {COLOR_EMERALD}; "
-            f"border: 1px solid {COLOR_EMERALD_BORDER}; {STATUS_BOX_BASE}"
-        )
-    if state == "inactive":
-        return (
-            f"background-color: {COLOR_AMBER_BG}; color: {COLOR_AMBER}; "
-            f"border: 1px solid {COLOR_AMBER_BORDER}; {STATUS_BOX_BASE}"
-        )
-    if state == "stock":
-        return (
-            f"background-color: #f1f5f9; color: #1e293b; "
-            f"border: 1px solid {COLOR_CARD_BORDER}; {STATUS_BOX_BASE}"
-        )
+    bg, border, text = status_badge_palette(state)
     return (
-        f"background-color: #f8fafc; color: #334155; "
-        f"border: 1px solid {COLOR_CARD_BORDER}; {STATUS_BOX_BASE}"
+        f"background-color: {bg}; color: {text}; "
+        f"border: 1px solid {border}; {STATUS_BOX_BASE}"
     )
 
 

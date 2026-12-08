@@ -595,3 +595,17 @@ def test_qtest_log_step_ok_alignment_constant_across_scrollbar(active_app, qapp)
     assert len(badge_xs) == 12
     assert len(set(tab_positions)) == 1
     assert len(set(badge_xs)) == 1
+
+
+def test_qtest_status_pill_thin_border_and_state_palette(active_app, qapp):
+    pill = active_app.lbl_pill
+    assert isinstance(pill, widgets.StatusPill)
+    assert widgets.StatusPill.BORDER_WIDTH == 0.75
+    assert pill._border_color.name().lower() == "#6ee7b7"
+
+    pill.set_state("inactive")
+    qapp.processEvents()
+    assert pill._border_color.name().lower() == "#fcd34d"
+
+    pixmap = pill.grab()
+    assert not pixmap.isNull()
