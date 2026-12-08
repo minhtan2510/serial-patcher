@@ -9,7 +9,7 @@
 
 When opening a serial port on Linux, the kernel and userspace libraries (PySerial, QtSerialPort, ROS, gimbal tools) automatically assert **DTR/RTS** lines (pulling them LOW / 0V). On microcontrollers (STM32, ESP32, Arduino) and drone gimbals (Gremsy), `DTR` is hardwired to the hardware `RESET`/`NRST` pin, triggering continuous device reboots upon connect.
 
-**Serial Patcher** (`v2.2`) solves this at the kernel level by applying an out-of-tree **Deep Patch** to Linux serial drivers (installed cleanly into `updates/serial-patcher/` with DKMS auto-rebuild and `/etc/modprobe.d/` reboot persistence). It exposes a live runtime parameter (`disable_dtr_rts`) under `/sys/module/<driver>/parameters/` to lock reset pins HIGH (3.3V) with 1 click without reconnecting USB or recompiling, plus a per-port sysfs `trigger_reset` interface (`/sys/class/tty/<tty>/device/trigger_reset`) for pulsing `DTR`/`RTS` even when a port is locked by another application.
+**Serial Patcher** (`v2.3`) solves this at the kernel level by applying an out-of-tree **Deep Patch** to Linux serial drivers (installed cleanly into `updates/serial-patcher/` with DKMS auto-rebuild and `/etc/modprobe.d/` reboot persistence). It exposes a live runtime parameter (`disable_dtr_rts`) under `/sys/module/<driver>/parameters/` to lock reset pins HIGH (3.3V) with 1 click without reconnecting USB or recompiling, plus a per-port sysfs `trigger_reset` interface (`/sys/class/tty/<tty>/device/trigger_reset`) for pulsing `DTR`/`RTS` even when a port is locked by another application.
 
 ---
 
@@ -97,12 +97,12 @@ LinuxUART/
         ├── main.py           # Entry point, IPC, internal CLI helpers
         ├── gui.py            # Backwards-compatible entry wrapper
         ├── app.py            # Unified 2-card UI & state machine (`580x540`)
-        ├── widgets.py        # SmoothButton, StatusPill, paint_rounded_surface, AnimatedToggle, PortComboBox, SettingCheckBox, PreferencesDialog, ConfirmDialog, CustomTitleBar
+        ├── widgets.py        # SmoothButton, StatusPill, DriverPill, FooterProgressBar, paint_rounded_surface, draw_vector_icon, AnimatedToggle, PortComboBox, SettingCheckBox, PreferencesDialog, ConfirmDialog, CustomTitleBar
         ├── scanner.py        # Pure sysfs/udev scanner & netlink parser
         ├── workers.py        # CommandWorker, BatchCommandWorker, ResetWorker, PortLockWorker, UdevHotplugMonitor
         ├── tray.py           # HiDPI tray & status dot icon renderer + autostart manager
         ├── styles.py         # Unified Light Mode QSS & status badge helpers
-        └── constants.py      # App metadata (v2.2), paths & config persistence
+        └── constants.py      # App metadata (v2.3), paths & config persistence
 ```
 
 ---

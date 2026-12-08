@@ -1,7 +1,7 @@
 # Project Memory & Architecture Context
 
 ## 1. Project Overview & Core Stack
-* **Repository:** `LinuxUART` — **Serial Patcher** (`v2.2`, Linux USB-UART DTR/RTS Reset Shield).
+* **Repository:** `LinuxUART` — **Serial Patcher** (`v2.3`, Linux USB-UART DTR/RTS Reset Shield).
 * **Core Problem:** Linux kernel and userspace serial libraries (PySerial, QtSerialPort, Gimbal GUIs) automatically assert `DTR`/`RTS` (driving them LOW / 0V) on connect. On gimbals (Gremsy) and microcontrollers (STM32, ESP32, Arduino), `DTR` is hardwired to the MCU hardware `NRST`/`RESET` line, causing continuous resets upon connection.
 * **Architecture:**
   - **Entry Points:** Standalone executable [`Serial_Patcher`](file:///home/minhtan/Desktop/Script/LinuxUART/Serial_Patcher) in root for end-users, or developer launcher [`scripts/run.sh`](file:///home/minhtan/Desktop/Script/LinuxUART/scripts/run.sh) (invoking [`src/gui/main.py`](file:///home/minhtan/Desktop/Script/LinuxUART/src/gui/main.py)).
@@ -377,6 +377,14 @@
   - Added `_tray_last_snapshot` and `_tray_switch_last_snapshot` in `UARTShieldApp` so `_update_tray()` and `_update_tray_switch_menu()` skip redundant updates when state and submenu entries are unchanged.
 * **Consequences:** Zero UI freezes from slow `fuser` runs, zero idle wakeups or cross-thread socket close races in `UdevHotplugMonitor`, and zero redundant tray/submenu DBus churn.
 
+### [2026-12-08] ADR-34: Refined Light Mode Polish, Hybrid Footer Progress Bar & `[ERR]` / `Succeed` Log Normalization (`v2.3`)
+* **Context:** Further daylight UI review identified several ergonomic and visual polish gaps: raw Unicode emojis/monospace brackets lacked crispness compared to vector strokes, the empty span between the status badge row and toggle switch gave no text hint, `btn_restore` enabled/disabled contrast was subtle, colored body text in Activity Log competed visually with leading semantic tags, unbracketed `Error ...` output (e.g., `pkexec`) rendered without `[ ]`, and background patch/restore operations needed clearer visual progress than a text spinner alone.
+* **Decision:**
+  - **Light Mode Surface & Controls:** Updated canvas background to `#f1f5f9` with `#dce3ec` hairline borders, `20px` `CustomTitleBar` left alignment, vector icon renderer `draw_vector_icon()`, anti-aliased `DriverPill`, companion `lbl_switch` (`"Block Reset Pin"`) synchronized via `_set_switch_enabled()`, unified `34px` main-card control heights (`#ffffff`/`#cbd5e1` on enabled `btn_restore`), and `28px` footer buttons spaced `10px` apart.
+  - **Hybrid Footer Progress Bar + Braille Spinner:** Added `FooterProgressBar` (`220x5px` gradient `#3b82f6 -> #2563eb` with `#cbd5e1` hairline border and shimmer sweep) `4px` below `"⠋  <task>..."` (`#1e293b` active text, hidden when idle), sliding in indeterminate mode while awaiting `pkexec`/short tasks and smoothly stepping determinately via `parse_step_progress()` on `[x/y]` output across single and batch worker commands.
+  - **Consistent Tag Styling & Completion Status:** Updated `format_log_line()` (`src/gui/widgets.py`) to bold-color only leading semantic tags (`#0f172a`/`#334155` body), normalized bare `Error:` / `Error ...` lines to `[ERR]` (`src/gui/main.py` startup check updated too), and standardized worker completion flashes on `... Succeed` (`src/gui/workers.py`).
+* **Consequences:** Cohesive vector Light Mode aesthetics, clear determinate/indeterminate progress feedback without bloating footer height, and uniform bracketed Activity Log tags across both GUI and `pkexec`/core output.
+
 ---
 
 ## 3. Known Gotchas & Constraints
@@ -395,7 +403,7 @@
 ## 4. Current Roadmap & Active Milestones
 * [x] Core 5-layer deep patch for `cp210x` verified on hardware.
 * [x] Safe unbind and automatic restore verified.
-* [x] Modular PyQt6 Light Mode GUI (`v2.2`) with system tray, `Port Filter`, `StatusPill`, async port-lock checks, self-pipe hotplug, and tray snapshot dedup.
+* [x] Modular PyQt6 Light Mode GUI (`v2.3`) with vector icons, `DriverPill`, `FooterProgressBar`, system tray, `Port Filter`, `StatusPill`, async port-lock checks, self-pipe hotplug, and tray snapshot dedup.
 * [x] Kernel sysfs `trigger_reset` across the 4 `usb-serial` drivers (`cp210x`, `ch341`, `ftdi_sio`, `pl2303`) verified with `kbuild` (`7.0.0-44-generic`) and 30 bundled kernel snapshots (`5.15`–`7.0`).
 * [x] Standalone `Serial_Patcher` PyInstaller binary + Ubuntu 22.04 GLIBC 2.35 Docker build & release packaging scripts.
 * [x] Automated pytest + QTest offscreen suite (`>= 65%` coverage gate) and GitHub Actions CI workflow.

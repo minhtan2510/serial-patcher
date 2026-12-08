@@ -1,6 +1,6 @@
 # API & CLI Reference
 
-This document covers the public CLI interfaces, Python modules, classes, and helper functions in **Serial Patcher (`v2.2`)**.
+This document covers the public CLI interfaces, Python modules, classes, and helper functions in **Serial Patcher (`v2.3`)**.
 
 ---
 
@@ -73,7 +73,7 @@ All chipset functions raise `ValueError` if expected upstream kernel patterns ar
 
 ### Constants
 
-- `APP_NAME = "Serial Patcher"`, `APP_VERSION = "v2.2"`, `APP_SLUG = "serial-patcher"`, `BINARY_NAME = "Serial_Patcher"`
+- `APP_NAME = "Serial Patcher"`, `APP_VERSION = "v2.3"`, `APP_SLUG = "serial-patcher"`, `BINARY_NAME = "Serial_Patcher"`
 - `CONFIG_FILE`: `~/.config/serial-patcher/config.json`
 - `AUTOSTART_FILE`: `~/.config/autostart/serial-patcher.desktop`
 - `APP_ICON_FILE`: `~/.local/share/icons/serial-patcher.png`
@@ -123,9 +123,9 @@ All chipset functions raise `ValueError` if expected upstream kernel patterns ar
 
 | Class | Signals | Purpose |
 | :--- | :--- | :--- |
-| `CommandWorker(args, task_name)` | `log_signal(str)`, `finished_signal(bool, str)` | Executes `pkexec env ... uart_kernel_patch.sh <args>` asynchronously and streams ANSI-stripped stdout lines. Handles `pkexec` cancellation codes `126` and `127`. |
-| `BatchCommandWorker(commands, task_name)` | `log_signal(str)`, `finished_signal(bool, str)` | Executes a sequence of `(args, label)` core commands via `pkexec` (used by `patch_all_connected()`). |
-| `ResetWorker(port, driver, was_patch_active, dtr_role="Reset", rts_role="Boot")` | `log_signal(str)`, `finished_signal(bool, str)` | Writes `"dtr"`/`"rts"` to `/sys/class/tty/<tty>/device/trigger_reset` first (works even when the port is locked); falls back to temporarily setting `disable_dtr_rts` to `N`, pulsing via `TIOCMBIC`/`TIOCMBIS`, re-arming `Y`, and logging a rebuild hint on `EBUSY`. |
+| `CommandWorker(args, task_name)` | `log_signal(str)`, `finished_signal(bool, str)` | Executes `pkexec env ... uart_kernel_patch.sh <args>` asynchronously, streams ANSI-stripped stdout lines, and emits `"{task_name} Succeed"` on exit `0` or handles `pkexec` cancellation codes `126`/`127`. |
+| `BatchCommandWorker(commands, task_name)` | `log_signal(str)`, `finished_signal(bool, str)` | Executes a sequence of `(args, label)` core commands via `pkexec` (used by `patch_all_connected()`), emitting `"{task_name} Succeed"` when all succeed. |
+| `ResetWorker(port, driver, was_patch_active, dtr_role="Reset", rts_role="Boot")` | `log_signal(str)`, `finished_signal(bool, str)` | Writes `"dtr"`/`"rts"` to `/sys/class/tty/<tty>/device/trigger_reset` first (works even when the port is locked); falls back to temporarily setting `disable_dtr_rts` to `N`, pulsing via `TIOCMBIC`/`TIOCMBIS`, re-arming `Y`, emitting `"Reset {port} Succeed"`, and logging a rebuild hint on `EBUSY`. |
 | `PortLockWorker(request_id, port_path, checker=None, parent=None)` | `result_ready(int, str, object, object)` | Runs `check_port_lock()` off the UI thread and emits `(request_id, port_path, pid, proc_name)` for stale-guarded UI gating. |
 | `UdevHotplugMonitor(parent=None)` | `device_changed(str, str)` | Non-blocking `AF_NETLINK` (`NETLINK_KOBJECT_UEVENT = 15`) listener with an `os.pipe()` wakeup fd for zero-wakeup idle waiting and thread-owned cleanup in `stop()`. |
 
@@ -134,20 +134,24 @@ All chipset functions raise `ValueError` if expected upstream kernel patterns ar
 ## 7. GUI Controller, Widgets, Styles & Tray
 
 ### `UARTShieldApp` (`src/gui/app.py`)
-- Fixed `580x540` frameless `QWidget` controller managing the port selector, driver pill (`_format_driver_name()`, e.g., `cp210x` → `CP210x`), state badges (`PATCH ACTIVE`, `PATCH INACTIVE`, `SYSTEM DEFAULT`, `NO DEVICE`), direct sysfs toggle with `pkexec` fallback, patch/restore/reset actions, `ACTIVITY LOG` header (`Copy` / `Clear`), context menu (`Force Rebuild Driver`, `Patch All Connected`), keyboard shortcuts (`Space`, `F5`, `Ctrl+T`, `Ctrl+,`), and system tray integration (2-line device/status header and `Switch Port` submenu formatted `<port> (<Driver>) · <STATUS>`).
+- Fixed `580x540` frameless `QWidget` controller managing the `34px`-tall port selector and primary actions (`Patch Driver`, `Restore`), `driver_pill` (`_format_driver_name()`, e.g., `cp210x` → `CP210x`), state badges (`PATCH ACTIVE`, `PATCH INACTIVE`, `SYSTEM DEFAULT`, `NO DEVICE`), `Block Reset Pin` label (`lbl_switch`) synced with `AnimatedToggle` via `_set_switch_enabled()`, direct sysfs toggle with `pkexec` fallback, `ACTIVITY LOG` header (`Copy` / `Clear`), footer left status stack (`lbl_footer` braille spinner + `FooterProgressBar` updated in `_on_worker_log()`) paired with `28px` footer buttons (`Reset Device`, `Settings`), context menu (`Force Rebuild Driver`, `Patch All Connected`), keyboard shortcuts (`Space`, `F5`, `Ctrl+T`, `Ctrl+,`), and system tray integration (2-line device/status header and `Switch Port` submenu formatted `<port> (<Driver>) · <STATUS>`).
 
 ### Custom Widgets (`src/gui/widgets.py`)
+- `draw_vector_icon(painter, kind, rect, color) -> None`: Paints crisp anti-aliased vector glyphs (`'shield'`, `'close'`, `'refresh'`, `'warning'`, `'reset'`, `'settings'`).
 - `paint_rounded_surface(painter, rect, radius, fill, border=None, border_width=1.0) -> None`: Paints subpixel-aligned, anti-aliased rounded rectangles and optional strokes.
-- `SmoothButton(QPushButton)`: Subpixel anti-aliased button subclass used for `btn_scan`, `btn_patch`, `btn_restore`, `btn_reset`, `btn_settings`, `btn_dialog_cancel`, and `btn_dialog_confirm` with unified Slate hover/focus states.
+- `SmoothButton(QPushButton)`: Subpixel anti-aliased button subclass (`icon_kind` optional) used for `btn_scan`, `btn_patch`, `btn_restore`, `btn_reset`, `btn_settings`, `btn_dialog_cancel`, and `btn_dialog_confirm` with unified Slate hover/focus states (`#ffffff` fill / `#cbd5e1` border on enabled normal `btn_restore`).
 - `StatusPill(QLabel)`: Subpixel anti-aliased status badge (`BORDER_WIDTH = 0.75`, `CORNER_RADIUS = 10.0`, `set_state(state)`) rendering Emerald/Amber 100/300/800 and neutral Slate palettes cleanly.
+- `DriverPill(QLabel)`: Anti-aliased subpixel pill badge displaying the active kernel driver name (`#f8fafc` fill, `#dce3ec` hairline border).
 - `AnimatedToggle`: Custom painted switch (`QPropertyAnimation` on `thumbPosition`), supports `setChecked(checked: bool, animated: bool = True)`, `isChecked() -> bool`, and emits `toggled(bool)`.
+- `FooterProgressBar(QWidget)`: Capsule progress bar (`220x5px`, `#e2e8f0` track, `0.75px` `#cbd5e1` border, `#3b82f6 → #2563eb` gradient fill + shimmer sweep) exposing `start()`, `set_progress(value: float, animated: bool = True)`, and `stop()` for Hybrid indeterminate/determinate background tracking.
 - `PortComboBox` / `PortItemDelegate`: Anti-aliased vector dropdown (`paint_rounded_surface`, Slate hover/popup border, vector chevron, `doubleClicked` signal) with full-row hover highlight delegate.
 - `SettingCheckBox`: Custom `QPainter` 16x16 checkbox supporting enabled, hover, and disabled/dimmed states.
 - `PreferencesDialog`: Frameless modal card (`#preferences_card`, `460px` card width) with `_BackdropOverlay` (backdrop click / `Esc` dismiss) and 3 flat divider-separated sections (`HARDWARE PIN ROLE MAPPING`, `PORT FILTER`, `SYSTEM STARTUP`), enforcing at least one checked port filter.
 - `ConfirmDialog`: Frameless confirmation modal with `_BackdropOverlay` dimming the parent window and `ConfirmDialog.ask(...)` helper.
-- `CustomTitleBar`: Frameless header (`34px`) with drag-to-move and Close (`✕`) button only.
+- `CustomTitleBar`: Frameless header (`34px`, `20px` left margin) with vector shield icon, drag-to-move, and Close (`✕`) button only.
 - `split_step_status(line: str) -> tuple[str, str, str] | None`: Splits numbered step log lines (`[1/4]... [OK]`) into left HTML, badge text, and badge color.
-- `format_log_line(line: str, width_cols: int = 64) -> str`: Converts core/GUI log tags (5 concise tags `[RUN]`, `[OK]`, `[ERR]`, `[WARN]`, `[INFO]`, plus legacy aliases) into styled HTML lines.
+- `parse_step_progress(line: str) -> tuple[int, int] | None`: Extracts `(current, total)` step indices from `[x/y]` worker log lines (ignoring `[ERR]`/`[FAIL]` and out-of-range markers).
+- `format_log_line(line: str, width_cols: int = 64) -> str`: Converts core/GUI log tags (5 concise tags `[RUN]`, `[OK]`, `[ERR]`, `[WARN]`, `[INFO]`, plus legacy aliases) into styled HTML lines, bold-coloring only the leading tag (`#0f172a`/`#334155` body) and normalizing bare `Error:` / `Error ...` lines to `[ERR]`.
 
 ### Styles & Tray (`src/gui/styles.py`, `src/gui/tray.py`)
 - `MAIN_WINDOW_STYLESHEET`, `DIALOG_BUTTONS_STYLESHEET`, `PREFERENCES_DIALOG_STYLESHEET`, `CONFIRM_DIALOG_STYLESHEET`, `DRIVER_PILL_STYLE`, `status_badge_palette(state: str)`, `status_badge_style(state: str)`.

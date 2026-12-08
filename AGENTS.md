@@ -11,7 +11,7 @@ For detailed developer documentation, see:
 
 ## 1. Project Purpose & Scope
 
-The **Serial Patcher** (`v2.2`) repository provides a kernel-level solution to prevent Ubuntu/Debian Linux and userspace applications from asserting `DTR`/`RTS` (pulling them LOW / 0V) when opening serial ports. This prevents connected hardware (such as Gremsy gimbals, STM32, ESP32, and Arduino boards) from experiencing unwanted resets triggered through hardware `RESET`/`NRST` lines.
+The **Serial Patcher** (`v2.3`) repository provides a kernel-level solution to prevent Ubuntu/Debian Linux and userspace applications from asserting `DTR`/`RTS` (pulling them LOW / 0V) when opening serial ports. This prevents connected hardware (such as Gremsy gimbals, STM32, ESP32, and Arduino boards) from experiencing unwanted resets triggered through hardware `RESET`/`NRST` lines.
 
 ---
 
@@ -46,12 +46,12 @@ LinuxUART/
         ├── main.py              # Entry point, single-instance IPC, internal CLI helpers
         ├── gui.py               # Backwards-compatible entry wrapper
         ├── app.py               # Unified 2-card UI & state machine (UARTShieldApp)
-        ├── widgets.py           # SmoothButton, StatusPill, paint_rounded_surface, AnimatedToggle, PortComboBox, SettingCheckBox, PreferencesDialog, ConfirmDialog, CustomTitleBar
+        ├── widgets.py           # SmoothButton, StatusPill, DriverPill, FooterProgressBar, paint_rounded_surface, draw_vector_icon, AnimatedToggle, PortComboBox, SettingCheckBox, PreferencesDialog, ConfirmDialog, CustomTitleBar
         ├── scanner.py           # Pure sysfs/udev scanner & Netlink uevent parser
         ├── workers.py           # CommandWorker, BatchCommandWorker, ResetWorker, PortLockWorker, UdevHotplugMonitor
         ├── tray.py              # HiDPI tray & status dot icon renderer + autostart manager
         ├── styles.py            # Unified Light Mode QSS & status badge helpers
-        └── constants.py         # App metadata (v2.2), paths & config persistence
+        └── constants.py         # App metadata (v2.3), paths & config persistence
 ```
 
 ### Critical Invariance Rules
@@ -146,7 +146,7 @@ sudo ./src/core/uart_kernel_patch.sh restore cp210x -y
    - Kernel C invariants (verified across Linux 5.15–7.0): declare `DEVICE_ATTR_WO(trigger_reset)` (`0200`) in C (never `0222`, rejected by `VERIFY_OCTAL_PERMISSIONS`) and apply `chmod 0222` in `99-serial-patcher.rules` + `install_module()`; never lock `serial->disc_mutex` inside `trigger_reset_store()` (AB-BA deadlock with `usb_serial_disconnect()` -> `device_remove_file()`); check `serial->disconnected` directly without `READ_ONCE()` (it is a 1-bit bit-field); always check `device_create_file()` return value (`__must_check`) and call `device_remove_file()` before `kfree()` in `*_port_remove()`.
    - Whenever modifying `src/core/patch_driver.py`, test against all 6 bundled kernel snapshots (`5.15`–`7.0`) and compile-test patched `.ko` modules via `kbuild` (`make -C /lib/modules/$(uname -r)/build`) when local kernel headers are installed.
 8. **Concise Activity Log & Scrollbar-Invariant `[OK]` Alignment**:
-   - Keep Activity Log concise, without timestamps, using the 5 unified short tags (`[RUN]`, `[OK]`, `[ERR]`, `[WARN]`, `[INFO]`): 1 line per quick action (Reset, Toggle, Settings, Autostart), short numbered steps (`[1/4]..[4/4]`, `[1/3]..[3/3]`) for Patch/Restore, and no redundant warning line on cancel.
+   - Keep Activity Log concise, without timestamps, using the 5 unified short tags (`[RUN]`, `[OK]`, `[ERR]`, `[WARN]`, `[INFO]`): 1 line per quick action (Reset, Toggle, Settings, Autostart), short numbered steps (`[1/4]..[4/4]`, `[1/3]..[3/3]`) for Patch/Restore, and no redundant warning line on cancel. Color/bold only the leading semantic tag (`#0f172a`/`#334155` body), normalize bare `Error:` / `Error ...` output (e.g., `pkexec`) to `[ERR]`, and emit `<task> Succeed` for worker completion flashes.
    - In `UARTShieldApp.log()`, compute `tab_x` using scrollbar-reserved width (never raw `viewport().width()`, which shrinks by 6px when the vertical scrollbar appears and shifts `[OK]` badges mid-log). In `uart_kernel_patch.sh`, align CLI step `[OK]` badges with `printf "  %-40s ..."`.
 9. **Async Port-Lock Probing & Self-Pipe Hotplug**:
    - Always keep `timeout=1.5` on `fuser` in `scanner.check_port_lock()` and run it off the UI thread via `PortLockWorker` (`request_id` + current-port check to drop stale results), waiting for running lock workers in `closeEvent()`.
@@ -154,3 +154,8 @@ sudo ./src/core/uart_kernel_patch.sh restore cp210x -y
 10. **Release Versioning & Binary Smoke Check**:
     - When bumping the app version, update `APP_VERSION` in `src/gui/constants.py` only — do **not** modify `APP_VERSION="2.0"` in `src/core/uart_kernel_patch.sh` (that is the DKMS package version).
     - Merge releases to `main` via `git merge --ff-only`, tag with an annotated tag (`git tag -a vX.Y -m "Serial Patcher vX.Y"`), and smoke-check the PyInstaller binary using `test -x ./Serial_Patcher && (./Serial_Patcher --internal-fetch 2>&1 || true) | grep -q "Usage:"` (`--internal-fetch` without args exits with code `2`).
+11. **Light Mode Polish, Footer Progress Bar & Control Proportions**:
+    - Keep `#window_frame` on `#f1f5f9` with `#dce3ec` hairline borders, `CustomTitleBar` left margin at `20px`, `lbl_switch` (`"Block Reset Pin"`) synced via `_set_switch_enabled()`, `34px` fixed height on main-card controls (`combo_ports`, `btn_scan`, `btn_patch`, `btn_restore`; enabled normal `btn_restore` uses `#ffffff` fill + `#cbd5e1` border), and `28px` height with `10px` spacing on footer actions (`btn_reset`, `btn_settings`).
+    - Footer left stack places `lbl_footer` (`"⠋  <task>..."` with 2 spaces after spinner, `#1e293b` when running, `#059669` on flash) `4px` above `FooterProgressBar` (`220x5px` gradient/shimmer capsule, hidden when idle, Hybrid indeterminate → `[x/y]` determinate + batch progress via `parse_step_progress()`).
+12. **Non-Root Test Execution with Root-Owned `tests/__pycache__`**:
+    - Previous `sudo pytest tests/test_core_lifecycle.py` runs can leave `tests/__pycache__` owned by `root`. Validate Python syntax with `ast.parse` instead of `py_compile`/`compileall` over `tests/`, and pass `PYTHONDONTWRITEBYTECODE=1` with `-p no:cacheprovider` for non-root pytest runs.

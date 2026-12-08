@@ -17,12 +17,12 @@ Double-click `Serial_Patcher` or run in terminal:
 ## 2. Basic Usage
 
 ### Step 1: Block Resets (Patch)
-1. Select your port in the port dropdown (e.g. `/dev/ttyUSB0 (cp210x) — CP2102N`), or click **↻** (`F5`) to refresh.
-2. Click **Patch Driver (<driver>)** and enter your `sudo` password when prompted.
+1. Select your port in the port dropdown (e.g. `/dev/ttyUSB0 (cp210x) — CP2102N`), or click the refresh button (`F5`) to rescan.
+2. Click **Patch Driver** and enter your `sudo` password when prompted (the footer shows live spinner + progress bar feedback while building/loading).
 3. Status becomes **`PATCH ACTIVE`** — resets are now blocked for all apps (and persisted across reboots).
 
 ### Step 2: Pause / Resume Protection
-- Use the toggle switch (or press `Space`):
+- Use the **Block Reset Pin** toggle switch (or press `Space`):
   - **`PATCH ACTIVE`**: Reset suppression is ON.
   - **`PATCH INACTIVE`**: Default Linux behavior (turn this on when flashing firmware).
   - *(Unpatched drivers show **`SYSTEM DEFAULT`**; when no matching ports are plugged in, **`NO DEVICE`** is shown.)*
@@ -33,7 +33,7 @@ Double-click `Serial_Patcher` or run in terminal:
 - *(If you patched a driver in `v2.0`/`v2.1` and see a busy-port hint, right-click **Patch Driver** → **Force Rebuild Driver** once to enable sysfs `trigger_reset`.)*
 
 ### Step 4: Restore Original Driver
-- Click **Restore Original Driver (<driver>)** (or **Restore**) to revert to the factory Linux kernel driver at any time.
+- Click **Restore** to revert the active driver back to the factory Linux kernel driver at any time.
 
 ---
 
